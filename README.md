@@ -120,6 +120,18 @@ positions/scales. Takes an empty argument object. Enable with `"monitors": {}` i
 the tools configuration. Does not require Shell unsafe mode and omits device
 serial numbers.
 
+#### `get_power_status`
+
+Reads the combined battery or UPS status from UPower and the current and
+available power profiles when supported. Takes an empty argument object.
+Enable with `"power_status": {}` in the tools configuration.
+
+The result includes `on_battery` and a `battery` object with percentage,
+state and time estimates when available. `battery` is null on systems with
+no battery status. `power_profiles` is null when the profile service is
+unavailable. If that service fails, the result still includes the battery
+data and reports the failure in `power_profiles_error`.
+
 #### `take_screenshot`
 - **interactive** (boolean, optional): Show selection dialog. Cancellation or
   permission refusal does not fall back to another capture backend.

@@ -5,6 +5,7 @@ pub mod monitors;
 pub mod notifications;
 pub mod open_file;
 pub mod pick_color;
+pub mod power_status;
 pub mod quick_settings;
 pub mod screenshot;
 pub mod wallpaper;

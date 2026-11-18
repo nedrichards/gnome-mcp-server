@@ -36,4 +36,6 @@ if responses[1]["result"]["serverInfo"]["name"] != "gnome-mcp-server":
     raise RuntimeError("Unexpected server identity")
 if not responses[2]["result"]["tools"] or not responses[3]["result"]["resources"]:
     raise RuntimeError("Built server did not advertise tools and resources")
+if "get_power_status" not in {tool["name"] for tool in responses[2]["result"]["tools"]}:
+    raise RuntimeError("Built server did not advertise get_power_status")
 print("MCP_PROTOCOL_SMOKE_PASS: initialize and read-only provider discovery")

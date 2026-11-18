@@ -99,6 +99,9 @@ pub struct QuickSettingsConfig {}
 pub struct MonitorsConfig {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PowerStatusConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ScreenshotConfig {
     /// Show interactive dialog by default
     #[serde(default)]
@@ -147,6 +150,7 @@ pub struct ToolsConfig {
     pub audio: Option<AudioToolConfig>,
     pub quick_settings: Option<QuickSettingsConfig>,
     pub monitors: Option<MonitorsConfig>,
+    pub power_status: Option<PowerStatusConfig>,
     pub screenshot: Option<ScreenshotConfig>,
     pub pick_color: Option<PickColorConfig>,
     pub window_management: Option<WindowManagementConfig>,
@@ -163,6 +167,7 @@ impl Default for ToolsConfig {
             audio: Some(AudioToolConfig::default()),
             quick_settings: Some(QuickSettingsConfig::default()),
             monitors: Some(MonitorsConfig::default()),
+            power_status: Some(PowerStatusConfig::default()),
             screenshot: Some(ScreenshotConfig::default()),
             pick_color: Some(PickColorConfig::default()),
             window_management: Some(WindowManagementConfig::default()),
@@ -240,6 +245,7 @@ impl Config {
                 self.tools.audio.is_some()
             }
             crate::tools::monitors::Monitors::NAME => self.tools.monitors.is_some(),
+            crate::tools::power_status::PowerStatus::NAME => self.tools.power_status.is_some(),
             crate::tools::quick_settings::QuickSettings::NAME => {
                 self.tools.quick_settings.is_some()
             }
@@ -288,6 +294,16 @@ mod tests {
         assert!(config.is_tool_enabled::<crate::tools::monitors::Monitors>());
         config.tools.monitors = None;
         assert!(!config.is_tool_enabled::<crate::tools::monitors::Monitors>());
+    }
+
+    #[test]
+    fn power_status_respects_tool_configuration() {
+        type PowerStatus = crate::tools::power_status::PowerStatus;
+        assert!(Config::default().is_tool_enabled::<PowerStatus>());
+        let config: Config = serde_json::from_str(r#"{"tools":{"monitors":{}}}"#).unwrap();
+        assert!(!config.is_tool_enabled::<PowerStatus>());
+        let config: Config = serde_json::from_str(r#"{"tools":{"power_status":{}}}"#).unwrap();
+        assert!(config.is_tool_enabled::<PowerStatus>());
     }
 
     #[test]
