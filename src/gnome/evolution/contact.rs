@@ -1,8 +1,34 @@
 use std::str::FromStr;
 
-use anyhow::Result;
-use chrono::{DateTime, Utc};
+use anyhow::{Context, Result};
+use jiff::Timestamp;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::content::{normalize_legacy_vcard, Component};
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum ContactDetail {
+    Email,
+    Phone,
+}
+
+#[derive(JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactMatch {
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emails: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phones: Option<Vec<String>>,
+}
+
+pub struct ContactSearch {
+    pub contacts: Vec<ContactMatch>,
+    pub matched: usize,
+    pub unreadable_records: usize,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -13,8 +39,8 @@ pub struct Contact {
     pub phones: Vec<String>,
     pub impp: Vec<String>,
     pub addresses: Vec<String>,
-    pub birthday: Option<DateTime<Utc>>,
-    pub anniversary: Option<DateTime<Utc>>,
+    pub birthday: Option<Timestamp>,
+    pub anniversary: Option<Timestamp>,
     pub organization: Option<String>,
     pub title: Option<String>,
     pub role: Option<String>,
@@ -69,19 +95,13 @@ impl Contact {
     ) -> Result<Vec<Contact>> {
         let mut contacts = Vec::new();
 
-        let proxy = zbus::Proxy::new(
+        let contact_strings = address_book_records(
             connection,
-            bus_name,
             address_book_path,
-            "org.gnome.evolution.dataserver.AddressBook",
+            bus_name,
+            r#"(contains "x-evolution-any-field" "")"#,
         )
         .await?;
-
-        proxy.call_method("Open", &()).await?;
-
-        // Get all contacts using a simple query
-        let response = proxy.call_method("GetContactList", &("",)).await?;
-        let contact_strings = response.body().deserialize::<Vec<String>>()?;
 
         for contact_data in contact_strings {
             if let Ok(contact) = Contact::from_str(&contact_data) {
@@ -93,216 +113,227 @@ impl Contact {
             }
         }
 
-        proxy.call_method("Close", &()).await?;
         Ok(contacts)
     }
+}
+
+pub async fn search(
+    book: &str,
+    query: &str,
+    detail: Option<ContactDetail>,
+    limit: usize,
+) -> Result<ContactSearch> {
+    let connection = zbus::Connection::session()
+        .await
+        .context("Connect to Evolution Data Server")?;
+    search_on_bus(&connection, book, query, detail, limit).await
+}
+
+async fn search_on_bus(
+    connection: &zbus::Connection,
+    book: &str,
+    query: &str,
+    detail: Option<ContactDetail>,
+    limit: usize,
+) -> Result<ContactSearch> {
+    let source = super::select_sources(connection, book, "address book", |kind| {
+        matches!(kind, super::SourceType::AddressBook { .. })
+    })
+    .await?
+    .pop()
+    .context("Select an Evolution address book")?;
+    let (path, bus) = super::open_address_book_source(connection, &source.uid)
+        .await
+        .context("Open the selected Evolution address book")?;
+    let records = address_book_records(connection, &path, &bus, &contact_query(query))
+        .await
+        .context("Search the selected Evolution address book")?;
+    let mut contacts = Vec::new();
+    let mut matched = 0;
+    let mut unreadable_records = 0;
+    for record in records {
+        let Ok(card) = Component::parse(&normalize_legacy_vcard(&record), "VCARD") else {
+            unreadable_records += 1;
+            continue;
+        };
+        matched += 1;
+        if contacts.len() < limit {
+            contacts.push(ContactMatch {
+                name: card.text("FN").or_else(|| card.text("NICKNAME")),
+                emails: matches!(detail, Some(ContactDetail::Email)).then(|| card.texts("EMAIL")),
+                phones: matches!(detail, Some(ContactDetail::Phone)).then(|| card.texts("TEL")),
+            });
+        }
+    }
+    Ok(ContactSearch {
+        contacts,
+        matched,
+        unreadable_records,
+    })
+}
+
+fn contact_query(query: &str) -> String {
+    // Evolution uses double-quoted S-expression strings with backslash escaping.
+    let query = query
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\'', "\\'");
+    format!(r#"(or (contains "full_name" "{query}") (contains "email" "{query}"))"#)
+}
+
+async fn address_book_records(
+    connection: &zbus::Connection,
+    path: &str,
+    bus: &str,
+    query: &str,
+) -> Result<Vec<String>> {
+    let proxy = zbus::Proxy::new(
+        connection,
+        bus,
+        path,
+        "org.gnome.evolution.dataserver.AddressBook",
+    )
+    .await?;
+    super::read_source_records(&proxy, "GetContactList", query).await
 }
 
 impl FromStr for Contact {
     type Err = anyhow::Error;
 
     fn from_str(vcard_data: &str) -> Result<Self, Self::Err> {
-        let vcard = calcard::vcard::VCard::parse(vcard_data)
-            .map_err(|e| anyhow::anyhow!("Failed to parse vCard data: {:?}", e))?;
+        let component = Component::parse(&normalize_legacy_vcard(vcard_data), "VCARD")?;
+        let name = component.structured("N").next();
+        let organization = component.structured("ORG").next();
 
-        let full_name = vcard
-            .property(&calcard::vcard::VCardProperty::Fn)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let name = vcard
-            .property(&calcard::vcard::VCardProperty::N)
-            .map(|p| {
-                // N field has multiple components: Last;First;Middle;Prefix;Suffix
-                p.values
-                    .iter()
-                    .filter_map(|v| v.as_text())
-                    .collect::<Vec<_>>()
-                    .join(";")
-            })
-            .filter(|s| !s.is_empty());
-
-        let nickname = vcard
-            .property(&calcard::vcard::VCardProperty::Nickname)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let emails: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Email)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let phones: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Tel)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let impp: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Impp)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let addresses: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Adr)
-            .map(|p| {
-                // ADR has multiple components, join them with semicolons
-                p.values
-                    .iter()
-                    .filter_map(|v| v.as_text())
-                    .collect::<Vec<_>>()
-                    .join(";")
-            })
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        let birthday = vcard
-            .property(&calcard::vcard::VCardProperty::Bday)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let anniversary = vcard
-            .property(&calcard::vcard::VCardProperty::Anniversary)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let organization = vcard
-            .property(&calcard::vcard::VCardProperty::Org)
-            .map(|p| {
-                // ORG field has multiple components: Organization;Department1;Department2;...
-                p.values
-                    .iter()
-                    .filter_map(|v| v.as_text())
-                    .collect::<Vec<_>>()
-                    .join(";")
-            })
-            .filter(|s| !s.is_empty());
-
-        let title = vcard
-            .property(&calcard::vcard::VCardProperty::Title)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let role = vcard
-            .property(&calcard::vcard::VCardProperty::Role)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let urls: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Url)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let categories: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Categories)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let related: Vec<String> = vcard
-            .properties(&calcard::vcard::VCardProperty::Related)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let gender = vcard
-            .property(&calcard::vcard::VCardProperty::Gender)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let language = vcard
-            .property(&calcard::vcard::VCardProperty::Lang)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let timezone = vcard
-            .property(&calcard::vcard::VCardProperty::Tz)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let geo = vcard
-            .property(&calcard::vcard::VCardProperty::Geo)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let note = vcard
-            .property(&calcard::vcard::VCardProperty::Note)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let uid = vcard
-            .property(&calcard::vcard::VCardProperty::Uid)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .unwrap_or_default();
-
-        Ok(Contact {
-            full_name,
+        Ok(Self {
+            full_name: component.text("FN"),
             name,
-            nickname,
-            emails,
-            phones,
-            impp,
-            addresses,
-            birthday,
-            anniversary,
+            nickname: component.list("NICKNAME").into_iter().next(),
+            emails: component.texts("EMAIL"),
+            phones: component.texts("TEL"),
+            impp: component.texts("IMPP"),
+            addresses: component.structured("ADR").collect(),
+            birthday: component.timestamp("BDAY"),
+            anniversary: component.timestamp("ANNIVERSARY"),
             organization,
-            title,
-            role,
-            urls,
-            categories,
-            related,
-            gender,
-            language,
-            timezone,
-            geo,
-            note,
-            uid: uid.to_string(),
+            title: component.text("TITLE"),
+            role: component.text("ROLE"),
+            urls: component.texts("URL"),
+            categories: component.list("CATEGORIES"),
+            related: component.texts("RELATED"),
+            gender: component.text("GENDER"),
+            language: component.text("LANG"),
+            timezone: component.text("TZ"),
+            geo: component.text("GEO"),
+            note: component.text("NOTE"),
+            uid: component.text("UID").unwrap_or_default(),
         })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use chrono::Datelike;
+mod search_tests {
+    use super::*;
+    use serde_json::json;
 
+    const BOOK: &str = "org.gnome.evolution.dataserver.AddressBook";
+    const PATH: &str = "/org/gnome/evolution/dataserver/FixtureBook";
+    const QUERY: &str = r#"O'Neil "A" \B"#;
+    const FILTER: &str =
+        r#"(or (contains "full_name" "O\'Neil \"A\" \\B") (contains "email" "O\'Neil \"A\" \\B"))"#;
+
+    struct Source;
+
+    #[zbus::interface(name = "org.gnome.evolution.dataserver.Source")]
+    impl Source {
+        #[zbus(property, name = "UID")]
+        fn uid(&self) -> &str {
+            "local"
+        }
+
+        #[zbus(property)]
+        fn data(&self) -> &str {
+            "[Data Source]\nDisplayName=Personal\nEnabled=true\n[Address Book]\nBackendName=local"
+        }
+    }
+
+    struct Factory;
+
+    #[zbus::interface(name = "org.gnome.evolution.dataserver.AddressBookFactory")]
+    impl Factory {
+        fn open_address_book(&self, uid: &str) -> (String, String) {
+            assert_eq!(uid, "local");
+            (PATH.into(), BOOK.into())
+        }
+    }
+
+    #[derive(Default)]
+    struct Book {
+        open: bool,
+    }
+
+    #[zbus::interface(name = "org.gnome.evolution.dataserver.AddressBook")]
+    impl Book {
+        fn open(&mut self) -> Vec<String> {
+            assert!(!self.open);
+            self.open = true;
+            Vec::new()
+        }
+
+        fn get_contact_list(&self, query: &str) -> Vec<String> {
+            assert!(self.open);
+            assert_eq!(query, FILTER);
+            vec![
+                "BEGIN:VCARD\nVERSION:3.0\nFN:Fixture Person\nEMAIL:fixture@example.com\nTEL:+12025550123\nNOTE:private\nEND:VCARD".into(),
+                "BEGIN:VCARD\nVERSION:3.0\nFN:Another Fixture\nEND:VCARD".into(),
+                "Invalid card".into(),
+            ]
+        }
+
+        fn close(&mut self) {
+            assert!(self.open);
+            self.open = false;
+        }
+    }
+
+    #[tokio::test]
+    async fn searches_one_address_book_and_projects_only_requested_fields() {
+        const MANAGER: &str = "/org/gnome/evolution/dataserver/SourceManager";
+        let (server, client) =
+            crate::test_support::peer_pair(zbus::fdo::ObjectManager, MANAGER).await;
+        let objects = server.object_server();
+        objects
+            .at(format!("{MANAGER}/Local"), Source)
+            .await
+            .unwrap();
+        objects
+            .at(
+                "/org/gnome/evolution/dataserver/AddressBookFactory",
+                Factory,
+            )
+            .await
+            .unwrap();
+        objects.at(PATH, Book::default()).await.unwrap();
+
+        let search = search_on_bus(&client, "Personal", QUERY, None, 1)
+            .await
+            .unwrap();
+        assert_eq!(search.matched, 2);
+        assert_eq!(search.unreadable_records, 1);
+        assert_eq!(json!(search.contacts), json!([{"name": "Fixture Person"}]));
+
+        let search = search_on_bus(&client, "local", QUERY, Some(ContactDetail::Email), 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            json!(search.contacts),
+            json!([{"name": "Fixture Person", "emails": ["fixture@example.com"]}])
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
     use super::*;
 
     #[test]
@@ -374,6 +405,45 @@ END:VCARD"#;
 
         let result = Contact::from_str(vcard_data);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_grouped_vcard_fields_and_dates() {
+        let contact: Contact = concat!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\n",
+            "item1.email;TYPE=\"work,voice\":jane@example.org\r\n",
+            "N:Doe;Jane;;;\r\n",
+            "ADR:;;One\\; Two;London;;;UK\r\n",
+            "BDAY:19900115\r\n",
+            "ANNIVERSARY:20150620T010203+0100\r\n",
+            "END:VCARD\r\n",
+        )
+        .parse()
+        .unwrap();
+
+        assert_eq!(contact.emails, ["jane@example.org"]);
+        assert_eq!(contact.name.as_deref(), Some("Doe;Jane;;;"));
+        assert_eq!(contact.addresses, [";;One; Two;London;;;UK"]);
+        assert_eq!(contact.to_json()["birthday"], "1990-01-15T00:00:00Z");
+        assert_eq!(contact.to_json()["anniversary"], "2015-06-20T00:02:03Z");
+    }
+
+    #[test]
+    fn test_legacy_vcard_transfer_encoding() {
+        let contact: Contact = concat!(
+            "BEGIN:VCARD\r\nVERSION:2.1\r\n",
+            "FN;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Andr=E9=20=\r\n",
+            "Garc=EDa\r\n",
+            "TEL;HOME;VOICE:+1-555-0100\r\n",
+            "NOTE;ENCODING=BASE64:SGVsbG8=\r\n",
+            "END:VCARD\r\n",
+        )
+        .parse()
+        .unwrap();
+
+        assert_eq!(contact.full_name.as_deref(), Some("André García"));
+        assert_eq!(contact.phones, ["+1-555-0100"]);
+        assert_eq!(contact.note.as_deref(), Some("Hello"));
     }
 
     #[test]
@@ -592,11 +662,7 @@ END:VCARD"#;
         assert!(contact.note.is_some());
 
         // Verify birthday parsing
-        if let Some(birthday) = contact.birthday {
-            assert_eq!(birthday.year(), 1985);
-            assert_eq!(birthday.month(), 3);
-            assert_eq!(birthday.day(), 15);
-        }
+        assert_eq!(contact.to_json()["birthday"], "1985-03-15T00:00:00Z");
     }
 
     #[test]
@@ -614,11 +680,7 @@ END:VCARD"#;
         assert_eq!(contact.uid, "date-fields-contact");
 
         // Verify birthday parsing
-        if let Some(birthday) = contact.birthday {
-            assert_eq!(birthday.year(), 1990);
-            assert_eq!(birthday.month(), 1);
-            assert_eq!(birthday.day(), 15);
-        }
+        assert_eq!(contact.to_json()["birthday"], "1990-01-15T00:00:00Z");
 
         // Verify anniversary parsing
         assert!(contact.anniversary.is_some());

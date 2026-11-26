@@ -1,26 +1,100 @@
-use std::str::FromStr;
+use std::{str::FromStr, time::Duration};
 
-use anyhow::Result;
-use chrono::{DateTime, Utc};
+use anyhow::{Context, Result};
+use jiff::{SignedDuration, Timestamp};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+use super::{
+    content::Component, open_task_list_source, read_calendar_records, select_sources, SourceType,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub summary: Option<String>,
     pub description: Option<String>,
-    pub due_date: Option<DateTime<Utc>>,
-    pub completed_date: Option<DateTime<Utc>>,
+    pub due_date: Option<Timestamp>,
+    pub completed_date: Option<Timestamp>,
     pub status: String,
     pub uid: String,
-    pub start_date: Option<DateTime<Utc>>,
+    pub start_date: Option<Timestamp>,
     pub priority: Option<u32>,
     pub categories: Vec<String>,
     pub percent_complete: Option<u32>,
-    pub created: Option<DateTime<Utc>>,
-    pub last_modified: Option<DateTime<Utc>>,
+    pub created: Option<Timestamp>,
+    pub last_modified: Option<Timestamp>,
     pub location: Option<String>,
     pub url: Option<String>,
     pub class: Option<String>, // PUBLIC/PRIVATE/CONFIDENTIAL
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    #[default]
+    Open,
+    Completed,
+    Cancelled,
+    All,
+}
+
+impl TaskStatus {
+    fn predicate(self) -> &'static str {
+        match self {
+            Self::Open => {
+                r#"(and (not (contains? "status" "COMPLETED")) (not (contains? "status" "CANCELLED")))"#
+            }
+            Self::Completed => r#"(contains? "status" "COMPLETED")"#,
+            Self::Cancelled => r#"(contains? "status" "CANCELLED")"#,
+            Self::All => "#t",
+        }
+    }
+
+    fn matches(self, task: &Task) -> bool {
+        let completed = task.status.eq_ignore_ascii_case("COMPLETED");
+        let cancelled = task.status.eq_ignore_ascii_case("CANCELLED");
+        match self {
+            Self::Open => !completed && !cancelled,
+            Self::Completed => completed,
+            Self::Cancelled => cancelled,
+            Self::All => true,
+        }
+    }
+}
+
+#[derive(Clone, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TaskList {
+    uid: String,
+    name: String,
+}
+
+#[derive(JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskMatch {
+    task_list: TaskList,
+    uid: String,
+    summary: Option<String>,
+    #[schemars(with = "Option<String>")]
+    due_date: Option<Timestamp>,
+    status: String,
+    percent_complete: Option<u32>,
+}
+
+#[derive(JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskListFailure {
+    task_list: TaskList,
+    error: String,
+}
+
+#[derive(Default)]
+pub struct TaskSearch {
+    pub tasks: Vec<TaskMatch>,
+    pub matched: usize,
+    pub task_lists_read: usize,
+    pub unreadable_records: usize,
+    pub failures: Vec<TaskListFailure>,
 }
 
 impl Task {
@@ -71,6 +145,88 @@ impl Task {
         Ok(all_tasks)
     }
 
+    pub async fn search(
+        selector: &str,
+        status: TaskStatus,
+        due_range: Option<(Timestamp, Timestamp)>,
+        limit: usize,
+    ) -> Result<TaskSearch> {
+        let connection = zbus::connection::Builder::session()
+            .method_timeout(Duration::from_secs(10))
+            .build()
+            .await
+            .context("Could not connect to Evolution Data Server")?;
+        Self::search_on_connection(&connection, selector, status, due_range, limit).await
+    }
+
+    async fn search_on_connection(
+        connection: &zbus::Connection,
+        selector: &str,
+        status: TaskStatus,
+        due_range: Option<(Timestamp, Timestamp)>,
+        limit: usize,
+    ) -> Result<TaskSearch> {
+        let lists = select_sources(connection, selector, "task list", |kind| {
+            matches!(kind, SourceType::TaskList { .. })
+        })
+        .await?;
+        let query = task_query(status, due_range);
+        let mut search = TaskSearch::default();
+
+        for source in lists {
+            let task_list = TaskList {
+                uid: source.uid,
+                name: source.display_name,
+            };
+            let records = async {
+                let (path, bus) = open_task_list_source(connection, &task_list.uid)
+                    .await
+                    .context("Could not open task list")?;
+                read_calendar_records(connection, &path, &bus, &query)
+                    .await
+                    .context("Could not read task list")
+            }
+            .await;
+            match records {
+                Ok(records) => {
+                    search.task_lists_read += 1;
+                    for record in records {
+                        let Ok(task) = record.parse::<Task>() else {
+                            search.unreadable_records += 1;
+                            continue;
+                        };
+                        if !status.matches(&task) {
+                            continue;
+                        }
+                        search.matched += 1;
+                        search.tasks.push(TaskMatch {
+                            task_list: task_list.clone(),
+                            uid: task.uid,
+                            summary: task.summary,
+                            due_date: task.due_date,
+                            status: task.status,
+                            percent_complete: task.percent_complete,
+                        });
+                    }
+                    search.tasks.sort_by(|a, b| {
+                        (a.due_date.is_none(), a.due_date, &a.task_list.uid, &a.uid).cmp(&(
+                            b.due_date.is_none(),
+                            b.due_date,
+                            &b.task_list.uid,
+                            &b.uid,
+                        ))
+                    });
+                    search.tasks.truncate(limit);
+                }
+                Err(error) => search.failures.push(TaskListFailure {
+                    task_list,
+                    error: error.to_string(),
+                }),
+            }
+        }
+        Ok(search)
+    }
+
     /// Private helper to fetch tasks from a specific task list source
     async fn fetch_from_source(
         connection: &zbus::Connection,
@@ -82,16 +238,10 @@ impl Task {
     ) -> Result<Vec<Task>> {
         let mut tasks = Vec::new();
 
-        let proxy = zbus::Proxy::new(
-            connection,
-            bus_name,
-            task_list_path,
-            "org.gnome.evolution.dataserver.Calendar",
-        )
-        .await?;
-
-        let response = proxy.call_method("GetObjectList", &("#t",)).await?;
-        let ical_objects = response.body().deserialize::<Vec<String>>()?;
+        let ical_objects =
+            read_calendar_records(connection, task_list_path, bus_name, "#t").await?;
+        let span = SignedDuration::from_secs(i64::from(due_within_days) * 86_400);
+        let due_limit = Timestamp::now().saturating_add(span)?;
 
         for ical_data in ical_objects {
             if let Ok(task) = Task::from_str(&ical_data) {
@@ -104,14 +254,8 @@ impl Task {
                 }
 
                 // Filter by due date if configured
-                if due_within_days > 0 {
-                    if let Some(due_date) = task.due_date {
-                        let now = chrono::Utc::now();
-                        let due_limit = now + chrono::Duration::days(due_within_days as i64);
-                        if due_date > due_limit {
-                            continue;
-                        }
-                    }
+                if due_within_days > 0 && task.due_date.is_some_and(|date| date > due_limit) {
+                    continue;
                 }
 
                 tasks.push(task);
@@ -122,153 +266,160 @@ impl Task {
     }
 }
 
+fn task_query(status: TaskStatus, due_range: Option<(Timestamp, Timestamp)>) -> String {
+    let predicate = status.predicate();
+    match due_range {
+        Some((start, end)) => format!(
+            r#"(and {predicate} (due-in-time-range? (make-time "{}") (make-time "{}")))"#,
+            start.strftime("%Y%m%dT%H%M%SZ"),
+            end.strftime("%Y%m%dT%H%M%SZ"),
+        ),
+        None => predicate.to_owned(),
+    }
+}
+
 impl FromStr for Task {
     type Err = anyhow::Error;
 
     fn from_str(ical_data: &str) -> Result<Self, Self::Err> {
-        let ical = calcard::icalendar::ICalendar::parse(ical_data)
-            .map_err(|e| anyhow::anyhow!("Failed to parse iCalendar data: {:?}", e))?;
+        let component = Component::parse(ical_data, "VTODO")?;
 
-        // Find the VTODO component within the VCALENDAR
-        let todo_component = ical
-            .components
-            .iter()
-            .find(|c| {
-                matches!(
-                    c.component_type,
-                    calcard::icalendar::ICalendarComponentType::VTodo
-                )
-            })
-            .ok_or_else(|| anyhow::anyhow!("No VTODO component found in iCalendar data"))?;
-
-        let uid = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Uid)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .unwrap_or_default();
-
-        let summary = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Summary)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let description = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Description)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let due_date = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Due)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let completed_date = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Completed)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let status = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Status)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .unwrap_or("NEEDS-ACTION")
-            .to_string();
-
-        let start_date = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Dtstart)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let priority = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Priority)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_integer())
-            .map(|i| i as u32);
-
-        let categories: Vec<String> = todo_component
-            .properties(&calcard::icalendar::ICalendarProperty::Categories)
-            .flat_map(|p| &p.values)
-            .filter_map(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .collect();
-
-        let percent_complete = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::PercentComplete)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_integer())
-            .map(|i| i as u32);
-
-        let created = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Created)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let last_modified = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::LastModified)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_partial_date_time())
-            .and_then(|d| d.to_date_time_with_tz(calcard::common::timezone::Tz::UTC))
-            .map(|dt| dt.with_timezone(&Utc));
-
-        let location = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Location)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let url = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Url)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        let class = todo_component
-            .property(&calcard::icalendar::ICalendarProperty::Class)
-            .and_then(|p| p.values.first())
-            .and_then(|v| v.as_text())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string());
-
-        Ok(Task {
-            summary,
-            description,
-            due_date,
-            completed_date,
-            status,
-            uid: uid.to_string(),
-            start_date,
-            priority,
-            categories,
-            percent_complete,
-            created,
-            last_modified,
-            location,
-            url,
-            class,
+        Ok(Self {
+            summary: component.text("SUMMARY"),
+            description: component.text("DESCRIPTION"),
+            due_date: component.timestamp("DUE"),
+            completed_date: component.timestamp("COMPLETED"),
+            status: component
+                .text("STATUS")
+                .unwrap_or_else(|| "NEEDS-ACTION".to_owned()),
+            uid: component.text("UID").unwrap_or_default(),
+            start_date: component.timestamp("DTSTART"),
+            priority: component.number("PRIORITY"),
+            categories: component.list("CATEGORIES"),
+            percent_complete: component.number("PERCENT-COMPLETE"),
+            created: component.timestamp("CREATED"),
+            last_modified: component.timestamp("LAST-MODIFIED"),
+            location: component.text("LOCATION"),
+            url: component.text("URL"),
+            class: component.text("CLASS"),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Datelike, Timelike};
-
     use super::*;
+
+    const SOURCES: &str = "/org/gnome/evolution/dataserver/SourceManager";
+    const TASKS: &str = "/org/gnome/evolution/dataserver/Tasks";
+
+    struct Source(&'static str);
+
+    #[zbus::interface(name = "org.gnome.evolution.dataserver.Source")]
+    impl Source {
+        #[zbus(property, name = "UID")]
+        fn uid(&self) -> &str {
+            self.0
+        }
+
+        #[zbus(property)]
+        fn data(&self) -> String {
+            format!(
+                "[Data Source]\nEnabled=true\nDisplayName={}\n[Task List]\nBackendName=local",
+                self.0
+            )
+        }
+    }
+
+    struct Factory;
+
+    #[zbus::interface(name = "org.gnome.evolution.dataserver.CalendarFactory")]
+    impl Factory {
+        fn open_task_list(&self, uid: &str) -> zbus::fdo::Result<(String, String)> {
+            if uid != "Work" {
+                return Err(zbus::fdo::Error::Failed(
+                    "Fixture list is unavailable".into(),
+                ));
+            }
+            Ok((
+                TASKS.into(),
+                "org.gnome.evolution.dataserver.Calendar".into(),
+            ))
+        }
+    }
+
+    struct List;
+
+    #[zbus::interface(name = "org.gnome.evolution.dataserver.Calendar")]
+    impl List {
+        fn open(&self) -> Vec<String> {
+            vec![]
+        }
+
+        fn get_object_list(&self, query: &str) -> zbus::fdo::Result<Vec<String>> {
+            if query != TaskStatus::Open.predicate() {
+                return Err(zbus::fdo::Error::InvalidArgs("Expected open tasks".into()));
+            }
+            Ok(vec![
+                "BEGIN:VTODO\nUID:undated\nEND:VTODO".into(),
+                "BEGIN:VTODO\nUID:dated\nDUE:20241103T130000Z\nEND:VTODO".into(),
+                "BEGIN:VTODO\nUID:completed\nSTATUS:COMPLETED\nEND:VTODO".into(),
+                "invalid task".into(),
+            ])
+        }
+
+        fn close(&self) {}
+    }
+
+    #[tokio::test]
+    async fn searches_tasks_over_dbus_with_limits_and_partial_results() {
+        let (server, client) =
+            crate::test_support::peer_pair(zbus::fdo::ObjectManager, SOURCES).await;
+        let objects = server.object_server();
+        for name in ["Work", "Unavailable"] {
+            objects
+                .at(format!("{SOURCES}/{name}"), Source(name))
+                .await
+                .unwrap();
+        }
+        objects
+            .at("/org/gnome/evolution/dataserver/CalendarFactory", Factory)
+            .await
+            .unwrap();
+        objects.at(TASKS, List).await.unwrap();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            Task::search_on_connection(&client, "*", TaskStatus::Open, None, 1),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.task_lists_read, 1);
+        assert_eq!(result.tasks.len(), 1);
+        assert_eq!(result.tasks[0].uid, "dated");
+        assert_eq!(result.matched, 2);
+        assert_eq!(result.unreadable_records, 1);
+        assert_eq!(result.failures[0].task_list.uid, "Unavailable");
+    }
+
+    #[test]
+    fn combines_due_date_predicate_with_status_and_matches_task_status() {
+        let start = "2024-11-03T00:00:00-04:00".parse().unwrap();
+        let end = "2024-11-04T00:00:00-05:00".parse().unwrap();
+        assert_eq!(
+            task_query(TaskStatus::Completed, Some((start, end))),
+            r#"(and (contains? "status" "COMPLETED") (due-in-time-range? (make-time "20241103T040000Z") (make-time "20241104T050000Z")))"#,
+        );
+        let completed: Task = "BEGIN:VTODO\nUID:completed\nSTATUS:COMPLETED\nEND:VTODO"
+            .parse()
+            .unwrap();
+        let pending: Task = "BEGIN:VTODO\nUID:pending\nEND:VTODO".parse().unwrap();
+        assert!(TaskStatus::Completed.matches(&completed));
+        assert!(!TaskStatus::Open.matches(&completed));
+        assert!(TaskStatus::Open.matches(&pending));
+        assert!(TaskStatus::All.matches(&pending));
+    }
 
     #[test]
     fn test_task_from_str_complete() {
@@ -294,13 +445,7 @@ END:VCALENDAR"#;
         assert!(!task.is_completed());
         assert!(!task.is_cancelled());
 
-        if let Some(due) = task.due_date {
-            assert_eq!(due.year(), 2024);
-            assert_eq!(due.month(), 7);
-            assert_eq!(due.day(), 15);
-            assert_eq!(due.hour(), 17);
-            assert_eq!(due.minute(), 0);
-        }
+        assert_eq!(task.to_json()["due_date"], "2024-07-15T17:00:00Z");
     }
 
     #[test]

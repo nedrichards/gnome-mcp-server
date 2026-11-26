@@ -6,6 +6,9 @@ use zbus::OwnedVariant;
 
 use crate::mcp::{ToolParams, ToolProvider};
 
+pub(super) const DISPLAY_CONFIG: &str = "org.gnome.Mutter.DisplayConfig";
+pub(super) const DISPLAY_PATH: &str = "/org/gnome/Mutter/DisplayConfig";
+
 type Properties = HashMap<String, OwnedVariant>;
 type MonitorSpec = (String, String, String, String);
 type Mode = (String, i32, i32, f64, f64, Vec<f64>, Properties);
@@ -45,13 +48,7 @@ async fn read_monitors() -> Result<Value> {
 }
 
 async fn read_from_connection(connection: &zbus::Connection) -> Result<Value> {
-    let proxy = zbus::Proxy::new(
-        connection,
-        "org.gnome.Mutter.DisplayConfig",
-        "/org/gnome/Mutter/DisplayConfig",
-        "org.gnome.Mutter.DisplayConfig",
-    )
-    .await?;
+    let proxy = zbus::Proxy::new(connection, DISPLAY_CONFIG, DISPLAY_PATH, DISPLAY_CONFIG).await?;
     let state: DisplayState = proxy.call("GetCurrentState", &()).await?;
     Ok(describe_state(state))
 }

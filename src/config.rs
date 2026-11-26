@@ -99,7 +99,31 @@ pub struct QuickSettingsConfig {}
 pub struct MonitorsConfig {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PickColorConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FindEventsConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FindContactsConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ComposeEmailConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FindTasksConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct PowerStatusConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SetPowerProfileConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SetBrightnessConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LockSessionConfig {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ScreenshotConfig {
@@ -107,9 +131,6 @@ pub struct ScreenshotConfig {
     #[serde(default)]
     pub interactive: bool,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct PickColorConfig {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WindowManagementConfig {}
@@ -146,13 +167,20 @@ pub struct ToolsConfig {
     pub notifications: Option<NotificationsConfig>,
     pub applications: Option<ApplicationsToolConfig>,
     pub open_file: Option<OpenFileConfig>,
+    pub compose_email: Option<ComposeEmailConfig>,
     pub wallpaper: Option<WallpaperConfig>,
     pub audio: Option<AudioToolConfig>,
     pub quick_settings: Option<QuickSettingsConfig>,
     pub monitors: Option<MonitorsConfig>,
-    pub power_status: Option<PowerStatusConfig>,
-    pub screenshot: Option<ScreenshotConfig>,
     pub pick_color: Option<PickColorConfig>,
+    pub find_events: Option<FindEventsConfig>,
+    pub find_contacts: Option<FindContactsConfig>,
+    pub find_tasks: Option<FindTasksConfig>,
+    pub power_status: Option<PowerStatusConfig>,
+    pub set_power_profile: Option<SetPowerProfileConfig>,
+    pub set_brightness: Option<SetBrightnessConfig>,
+    pub lock_session: Option<LockSessionConfig>,
+    pub screenshot: Option<ScreenshotConfig>,
     pub window_management: Option<WindowManagementConfig>,
     pub keyring: Option<KeyringConfig>,
 }
@@ -163,13 +191,20 @@ impl Default for ToolsConfig {
             notifications: Some(NotificationsConfig::default()),
             applications: Some(ApplicationsToolConfig::default()),
             open_file: Some(OpenFileConfig::default()),
+            compose_email: None,
             wallpaper: Some(WallpaperConfig::default()),
             audio: Some(AudioToolConfig::default()),
             quick_settings: Some(QuickSettingsConfig::default()),
             monitors: Some(MonitorsConfig::default()),
-            power_status: Some(PowerStatusConfig::default()),
-            screenshot: Some(ScreenshotConfig::default()),
             pick_color: Some(PickColorConfig::default()),
+            find_events: None,
+            find_contacts: None,
+            find_tasks: None,
+            power_status: Some(PowerStatusConfig::default()),
+            set_power_profile: None,
+            set_brightness: None,
+            lock_session: None,
+            screenshot: Some(ScreenshotConfig::default()),
             window_management: Some(WindowManagementConfig::default()),
             keyring: Some(KeyringConfig::default()),
         }
@@ -240,17 +275,26 @@ impl Config {
             crate::tools::notifications::Notifications::NAME => self.tools.notifications.is_some(),
             crate::tools::applications::Applications::NAME => self.tools.applications.is_some(),
             crate::tools::open_file::OpenFile::NAME => self.tools.open_file.is_some(),
+            crate::tools::compose_email::ComposeEmail::NAME => self.tools.compose_email.is_some(),
             crate::tools::wallpaper::Wallpaper::NAME => self.tools.wallpaper.is_some(),
             crate::tools::audio::Volume::NAME | crate::tools::audio::Media::NAME => {
                 self.tools.audio.is_some()
             }
             crate::tools::monitors::Monitors::NAME => self.tools.monitors.is_some(),
+            crate::tools::pick_color::PickColor::NAME => self.tools.pick_color.is_some(),
+            crate::tools::find_events::FindEvents::NAME => self.tools.find_events.is_some(),
+            crate::tools::find_contacts::FindContacts::NAME => self.tools.find_contacts.is_some(),
+            crate::tools::find_tasks::FindTasks::NAME => self.tools.find_tasks.is_some(),
             crate::tools::power_status::PowerStatus::NAME => self.tools.power_status.is_some(),
+            crate::tools::power_status::SetPowerProfile::NAME => {
+                self.tools.set_power_profile.is_some()
+            }
+            crate::tools::brightness::SetBrightness::NAME => self.tools.set_brightness.is_some(),
+            crate::tools::lock_session::LockSession::NAME => self.tools.lock_session.is_some(),
             crate::tools::quick_settings::QuickSettings::NAME => {
                 self.tools.quick_settings.is_some()
             }
             crate::tools::screenshot::Screenshot::NAME => self.tools.screenshot.is_some(),
-            crate::tools::pick_color::PickColor::NAME => self.tools.pick_color.is_some(),
             crate::tools::window_management::WindowManagement::NAME => {
                 self.tools.window_management.is_some()
             }
@@ -327,6 +371,9 @@ mod tests {
         assert!(!config.is_resource_enabled::<crate::resources::system_info::SystemInfo>());
 
         assert!(config.is_tool_enabled::<crate::tools::notifications::Notifications>());
+        assert!(config.is_tool_enabled::<crate::tools::pick_color::PickColor>());
+        assert!(config.is_tool_enabled::<crate::tools::find_events::FindEvents>());
+        assert!(!Config::default().is_tool_enabled::<crate::tools::find_events::FindEvents>());
         assert!(config.is_tool_enabled::<crate::tools::audio::Volume>());
         assert!(!config.is_tool_enabled::<crate::tools::wallpaper::Wallpaper>());
 

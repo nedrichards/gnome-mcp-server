@@ -5,6 +5,7 @@ use gio::glib;
 use zbus::OwnedObjectPath;
 
 pub mod contact;
+mod content;
 pub mod event;
 pub mod task;
 
@@ -112,6 +113,40 @@ pub async fn get_evolution_sources(
     Ok(sources)
 }
 
+async fn select_sources(
+    connection: &zbus::Connection,
+    selector: &str,
+    label: &str,
+    matches_kind: impl Fn(&SourceType) -> bool,
+) -> Result<Vec<SourceInfo>> {
+    use anyhow::{ensure, Context};
+
+    let mut sources: Vec<_> = get_evolution_sources(connection)
+        .await
+        .with_context(|| format!("Could not discover enabled sources for {label} search"))?
+        .into_values()
+        .map(|(info, _)| info)
+        .filter(|info| matches_kind(&info.source_type))
+        .collect();
+    sources.sort_by(|a, b| a.uid.cmp(&b.uid));
+    if selector == "*" {
+        return Ok(sources);
+    }
+    if let Some(index) = sources.iter().position(|source| source.uid == selector) {
+        return Ok(vec![sources.swap_remove(index)]);
+    }
+    sources.retain(|source| source.display_name == selector);
+    ensure!(
+        !sources.is_empty(),
+        "No enabled {label} matches that name or UID"
+    );
+    ensure!(
+        sources.len() == 1,
+        "More than one {label} has that name. Use its UID."
+    );
+    Ok(sources)
+}
+
 pub async fn open_calendar_source(
     connection: &zbus::Connection,
     source_uid: &str,
@@ -161,4 +196,33 @@ pub async fn open_address_book_source(
     let response = proxy.call_method("OpenAddressBook", &(source_uid,)).await?;
     let (address_book_path, bus_name) = response.body().deserialize::<(String, String)>()?;
     Ok((address_book_path, bus_name))
+}
+
+async fn read_source_records(
+    proxy: &zbus::Proxy<'_>,
+    method: &str,
+    query: &str,
+) -> Result<Vec<String>> {
+    proxy.call_method("Open", &()).await?;
+    let records = proxy.call_method(method, &(query,)).await;
+    let close = proxy.call_method("Close", &()).await;
+    let records = records?.body().deserialize()?;
+    close?;
+    Ok(records)
+}
+
+async fn read_calendar_records(
+    connection: &zbus::Connection,
+    path: &str,
+    bus: &str,
+    query: &str,
+) -> Result<Vec<String>> {
+    let proxy = zbus::Proxy::new(
+        connection,
+        bus,
+        path,
+        "org.gnome.evolution.dataserver.Calendar",
+    )
+    .await?;
+    read_source_records(&proxy, "GetObjectList", query).await
 }

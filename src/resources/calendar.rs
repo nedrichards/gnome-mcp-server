@@ -1,4 +1,5 @@
 use anyhow::Result;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 
 use crate::{
@@ -16,9 +17,11 @@ impl ResourceProvider for Calendar {
 
     async fn get_content(&self) -> Result<ResourceContent> {
         let config = crate::config::CONFIG.get_calendar_config();
-        let now = chrono::Utc::now();
-        let start_time = now - chrono::Duration::days(config.days_behind as i64);
-        let end_time = now + chrono::Duration::days(config.days_ahead as i64);
+        let now = Timestamp::now();
+        let behind = SignedDuration::from_secs(i64::from(config.days_behind) * 86_400);
+        let ahead = SignedDuration::from_secs(i64::from(config.days_ahead) * 86_400);
+        let start_time = now.saturating_sub(behind)?;
+        let end_time = now.saturating_add(ahead)?;
 
         let events = Event::all(start_time, end_time).await?;
 

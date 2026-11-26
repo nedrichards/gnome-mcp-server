@@ -1,6 +1,13 @@
 pub mod applications;
 pub mod audio;
+pub mod brightness;
+pub mod compose_email;
+mod evolution_search;
+pub mod find_contacts;
+pub mod find_events;
+pub mod find_tasks;
 pub mod keyring;
+pub mod lock_session;
 pub mod monitors;
 pub mod notifications;
 pub mod open_file;

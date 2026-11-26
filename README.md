@@ -4,7 +4,8 @@ Grant the AI octopus access to a portion of your desktop with a Model Context Pr
 
 ## Installation
 
-Rust 1.95 or newer and the GIO development files are required.
+Rust 1.95 or newer and the GIO development files are required. Calendar
+time zones are resolved using the system's zoneinfo data.
 
 To build and install the MCP server to your system:
 
@@ -23,6 +24,9 @@ To use this MCP server, you need to configure an MCP client. The configuration v
 
 Stdout is reserved exclusively for JSON-RPC messages. Startup logs and diagnostics
 go to stderr; portal registration is best-effort and does not prevent startup.
+
+The server uses MCP `2026-07-28` over stdio. Tools with an output schema
+return structured results alongside the JSON text.
 
 ## Clients
 
@@ -43,7 +47,8 @@ For additional MCP clients, see [this section](https://modelcontextprotocol.io/c
 
 ## Configuration
 
-By default, all tools and resources are enabled. Create a configuration file to customize behavior:
+Calendar and task search require explicit enablement. The other tools and resources
+are enabled when no configuration file is present.
 
 ### Config File Location
 - `./gnome-mcp-config.json` (current directory)
@@ -87,6 +92,12 @@ By default, all tools and resources are enabled. Create a configuration file to 
 
 #### `open_file`
 - **path** (string, required): File path or URL
+
+#### `compose_email`
+
+Enable with `"compose_email": {}` in the tools configuration. Pass one plain
+email address as `to`, with optional `subject` and `body`. The tool opens an
+editable draft in the default mail application for the user to review and send.
 
 #### `set_wallpaper`
 - **image_path** (string, required): Full path to image file
@@ -132,9 +143,73 @@ no battery status. `power_profiles` is null when the profile service is
 unavailable. If that service fails, the result still includes the battery
 data and reports the failure in `power_profiles_error`.
 
+#### `set_power_profile`
+
+Enable with `"set_power_profile": {}` in the tools configuration. Pass a
+`profile` of `power-saver`, `balanced` or `performance` as advertised by
+`get_power_status`. The tool returns the previous and verified active profiles
+and whether it changed the setting. The power profile service enforces write
+permissions.
+
+#### `set_brightness`
+
+Enable with `"set_brightness": {}` in the tools configuration. Pass an
+active display's `connector` from `get_monitors` and an integer `percent`
+from 0 to 100. The percentage maps to the display's usable backlight range.
+The result includes the previous and observed percentages. The display must
+offer backlight control through Mutter.
+
+#### `lock_session`
+
+Enable with `"lock_session": {}` in the tools configuration. The tool takes
+an empty argument object and asks GNOME to lock the current graphical session.
+It reports whether GNOME acknowledged the request. Unlock from the lock screen
+to resume using the desktop.
+
+#### `pick_color`
+
+Opens the desktop portal's color picker. Select a pixel to receive its
+RGB channels in both 0–255 and normalized form, plus a hex code such as `#0080FF`. Dismissing the
+picker returns a cancellation. Takes an empty argument object. Enable with
+`"pick_color": {}` in the tools configuration.
+
+#### `find_events`
+
+Enable with `"find_events": {}` in the tools configuration. Select a calendar
+by exact display name or UID, or use `*` to explicitly search all enabled
+calendars. Provide `start` and `end` as RFC 3339 timestamps in whole seconds
+with UTC offsets. The range can span up to 31 days. The result limit defaults
+to 20 and accepts values from 1 to 100.
+
+Results include the summary, calendar, start and end times, location and
+recurrence rule when available. For recurring series, Evolution matches the
+range and the tool returns the series record with its original start time.
+The response reports truncation, failed calendars and unreadable records.
+
+#### `find_contacts`
+
+Enable with `"find_contacts": {}` in the tools configuration. Pass the exact
+`address_book` name or UID and a `query` that matches part of a contact's
+name or email. Results contain names by default. Set `detail` to `email` or
+`phone` to include the corresponding field for the matches. The `limit`
+defaults to 20 and accepts values from 1 to 100.
+
+#### `find_tasks`
+
+Enable with `"find_tasks": {}` in the tools configuration. Set `task_list`
+to an exact name or UID, or `*` to search all enabled task lists. Supply a
+`status` of `open`, `completed`, `cancelled` or `all`, a due range, or both.
+Give both `due_start` and `due_end` as RFC 3339 timestamps in whole seconds
+with UTC offsets. A due range can span up to 31 days and defaults to open
+tasks. The result limit defaults to 20 and accepts values from 1 to 100.
+The response includes truncation, failed lists and unreadable records.
+
 #### `take_screenshot`
 - **interactive** (boolean, optional): Show selection dialog. Cancellation or
   permission refusal does not fall back to another capture backend.
+- **target** (string, optional): `screen`, `window`, `area`, or `active_window`.
+  Window and area ask the user to select the target. An explicit target
+  requires Screenshot portal v3 and support from the current backend.
 
 Config:
 ```json
@@ -142,11 +217,6 @@ Config:
   "interactive": false    // Default interactive mode (default: false)
 }
 ```
-
-#### `pick_color`
-- No parameters
-- Prompts the user to click on a pixel to capture its color
-- Returns the color as a hex string, RGB values (0-255) and normalized RGB values (0.0-1.0)
 
 #### `window_management`
 - **action** (string, required): list, list_workspaces, focus, close, minimize, maximize, switch_workspace, move_to_workspace, get_geometry, set_geometry, set_position, set_size, snap
@@ -192,3 +262,6 @@ See `gnome-mcp-config.example.json` for a complete example.
 For hosted checks and artifacts, see [continuous integration](docs/CI.md).
 The [upstream issue and PR review](docs/UPSTREAM_REVIEW.md) records implemented
 features and the evaluation of the remaining requests.
+
+The [GNOME MCP tool plan](docs/GNOME_MCP_TOOL_PLAN.md) covers which desktop
+workflows to add next and how to validate them on GNOME and in MCP clients.

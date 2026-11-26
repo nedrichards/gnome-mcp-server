@@ -41,7 +41,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libglib2.0-dev
+          sudo apt-get install -y dbus-daemon libglib2.0-dev
 
       - name: Cache cargo dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
@@ -104,7 +104,7 @@ jobs:
 
 
       - name: Exercise built stdio protocol with read-only fixture requests
-        run: dbus-run-session -- python3 scripts/ci/protocol-smoke.py target/release/gnome-mcp-server
+        run: python3 scripts/ci/protocol-smoke.py target/release/gnome-mcp-server
       - name: Package tested native binary
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -151,7 +151,7 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@189504a963cde105ae7493e3447085686df99d38  # cargo-deny
       - name: Run cargo-deny
-        run: cargo deny check
+        run: cargo deny --locked check
     timeout-minutes: 30
   compatibility:
     name: Beta Rust compatibility (${{ matrix.arch }})
@@ -184,7 +184,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libglib2.0-dev
+          sudo apt-get install -y dbus-daemon libglib2.0-dev
 
       - name: Cache cargo dependencies
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
@@ -247,7 +247,7 @@ jobs:
 
 
       - name: Exercise built stdio protocol with read-only fixture requests
-        run: dbus-run-session -- python3 scripts/ci/protocol-smoke.py target/release/gnome-mcp-server
+        run: python3 scripts/ci/protocol-smoke.py target/release/gnome-mcp-server
       - name: Package tested native binary
         env:
           BUILD_ARCH: ${{ matrix.arch }}

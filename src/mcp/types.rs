@@ -1,19 +1,32 @@
+use std::sync::Arc;
+
 use anyhow::Result;
+use rmcp::model::{JsonObject, ToolAnnotations};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Request {
-    pub jsonrpc: String,
-    pub id: serde_json::Value,
-    pub method: String,
-    pub params: Option<serde_json::Value>,
+pub(super) struct RpcError {
+    code: i32,
+    message: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Response {
-    pub jsonrpc: String,
-    pub id: serde_json::Value,
-    pub result: serde_json::Value,
+impl RpcError {
+    pub(super) fn new(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn invalid_params(message: impl Into<String>) -> Self {
+        Self::new(-32602, message)
+    }
+}
+
+impl From<RpcError> for rmcp::model::ErrorData {
+    fn from(error: RpcError) -> Self {
+        Self::new(rmcp::model::ErrorCode(error.code), error.message, None)
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -37,6 +50,30 @@ pub struct ToolDefinition {
     pub description: &'static str,
     #[serde(rename = "inputSchema")]
     pub input_schema: serde_json::Value,
+    #[serde(skip)]
+    pub output_schema: Option<Arc<JsonObject>>,
+    #[serde(skip)]
+    pub annotations: Option<ToolAnnotations>,
+}
+
+#[derive(JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ToolSuccess<T> {
+    #[schemars(extend("const" = true))]
+    success: bool,
+    result: T,
+}
+
+pub fn output_schema<T: JsonSchema + 'static>() -> Arc<JsonObject> {
+    rmcp::handler::server::tool::schema_for_output::<ToolSuccess<T>>()
+}
+
+pub fn read_only_annotations(open_world: bool) -> ToolAnnotations {
+    ToolAnnotations::from_raw(None, Some(true), None, None, Some(open_world))
+}
+
+pub fn local_setting_annotations() -> ToolAnnotations {
+    ToolAnnotations::from_raw(None, Some(false), None, Some(true), Some(false))
 }
 
 pub trait ResourceProvider {
@@ -75,6 +112,8 @@ pub trait ToolProvider {
             name: Self::NAME,
             description: Self::DESCRIPTION,
             input_schema: Self::input_schema(),
+            output_schema: Self::output_schema(),
+            annotations: Self::annotations(),
         }
     }
 
@@ -82,17 +121,20 @@ pub trait ToolProvider {
         Self::Params::input_schema()
     }
 
-    async fn execute(&self, arguments: &serde_json::Value) -> Result<serde_json::Value> {
-        let params = Self::Params::extract_params(arguments)?;
-        self.execute_with_params(params).await
+    fn output_schema() -> Option<Arc<JsonObject>> {
+        None
+    }
+
+    fn annotations() -> Option<ToolAnnotations> {
+        None
     }
 
     async fn execute_with_params(&self, params: Self::Params) -> Result<serde_json::Value>;
 
     fn success_response(result: impl Into<serde_json::Value>) -> serde_json::Value {
-        serde_json::json!({
-            "success": true,
-            "result": result.into()
+        serde_json::json!(ToolSuccess {
+            success: true,
+            result: result.into(),
         })
     }
 

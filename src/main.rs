@@ -24,5 +24,5 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!("Failed to register host app: {}", err);
     }
 
-    mcp::Server::run().await
+    mcp::sdk::run().await
 }
