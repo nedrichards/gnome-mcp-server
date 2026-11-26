@@ -31,6 +31,7 @@ register_providers! {
         crate::tools::find_contacts::FindContacts,
         crate::tools::find_tasks::FindTasks,
         crate::tools::window_management::WindowManagement,
+        crate::tools::workspace_state::WorkspaceState,
         crate::tools::keyring::Keyring,
     ]
 }

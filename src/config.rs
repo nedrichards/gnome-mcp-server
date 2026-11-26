@@ -136,6 +136,9 @@ pub struct ScreenshotConfig {
 pub struct WindowManagementConfig {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WorkspaceStateConfig {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct KeyringConfig {}
 
 // Container structs
@@ -182,6 +185,7 @@ pub struct ToolsConfig {
     pub lock_session: Option<LockSessionConfig>,
     pub screenshot: Option<ScreenshotConfig>,
     pub window_management: Option<WindowManagementConfig>,
+    pub get_workspace_state: Option<WorkspaceStateConfig>,
     pub keyring: Option<KeyringConfig>,
 }
 
@@ -206,6 +210,7 @@ impl Default for ToolsConfig {
             lock_session: None,
             screenshot: Some(ScreenshotConfig::default()),
             window_management: Some(WindowManagementConfig::default()),
+            get_workspace_state: None,
             keyring: Some(KeyringConfig::default()),
         }
     }
@@ -297,6 +302,9 @@ impl Config {
             crate::tools::screenshot::Screenshot::NAME => self.tools.screenshot.is_some(),
             crate::tools::window_management::WindowManagement::NAME => {
                 self.tools.window_management.is_some()
+            }
+            crate::tools::workspace_state::WorkspaceState::NAME => {
+                self.tools.get_workspace_state.is_some()
             }
             crate::tools::keyring::Keyring::NAME => self.tools.keyring.is_some(),
             _ => true, // Unknown tools are enabled by default

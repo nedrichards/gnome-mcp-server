@@ -218,6 +218,15 @@ Config:
 }
 ```
 
+#### `get_workspace_state`
+
+This optional GNOME Shell 51 prototype reports the zero-based active
+workspace index and total workspace count. Package the extension from
+`shell-extension/gnome-mcp-workspaces@nedrichards.github.io` with
+`gnome-extensions pack`, then install and enable it through GNOME Extensions.
+Add `"get_workspace_state": {}` to the server's tools configuration.
+The extension exports only this workspace state on the session bus.
+
 #### `window_management`
 - **action** (string, required): list, list_workspaces, focus, close, minimize, maximize, switch_workspace, move_to_workspace, get_geometry, set_geometry, set_position, set_size, snap
 - **window_id** (string, optional): Window ID for window-specific actions

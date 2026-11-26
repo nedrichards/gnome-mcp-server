@@ -1,0 +1,6 @@
+{
+  "uuid": "gnome-mcp-workspaces@nedrichards.github.io",
+  "name": "GNOME MCP Workspaces",
+  "description": "Expose the active workspace and workspace count to session D-Bus clients.",
+  "shell-version": ["51"]
+}
