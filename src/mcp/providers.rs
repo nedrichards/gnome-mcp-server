@@ -30,6 +30,7 @@ register_providers! {
         crate::tools::audio::Media,
         crate::tools::quick_settings::QuickSettings,
         crate::tools::screenshot::Screenshot,
+        crate::tools::screenshot_store::CleanupScreenshots,
         crate::tools::pick_color::PickColor,
         crate::tools::find_events::FindEvents,
         crate::tools::find_contacts::FindContacts,

@@ -69,7 +69,7 @@ with session() as modern:
     assert listing["ttlMs"] == 0 and listing["cacheScope"] == "private", listing
     assert listing["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "gnome-mcp-server"
     names = {tool["name"] for tool in listing["tools"]}
-    assert {"get_power_status", "pick_color", "ping"} <= names
+    assert {"get_power_status", "pick_color", "ping", "cleanup_screenshots"} <= names
     assert {"set_power_profile", "set_brightness", "lock_session"}.isdisjoint(names), listing
     assert {"gnome_search", "get_enabled", "set_enabled"}.isdisjoint(names), listing
     power = next(tool for tool in listing["tools"] if tool["name"] == "get_power_status")
@@ -90,6 +90,13 @@ with session() as modern:
         "name": "set_power_profile", "arguments": {"profile": "balanced"}, **discovery_params,
     })
     assert disabled["error"]["code"] == -32602, disabled
+    for index, (name, arguments) in enumerate([
+        ("cleanup_screenshots", {"path": "/tmp"}),
+    ], 8):
+        invalid = request(modern, index, "tools/call", {
+            "name": name, "arguments": arguments, **discovery_params,
+        })
+        assert invalid["error"]["code"] == -32602, invalid
 
 with TemporaryDirectory() as config_dir:
     config = Path(config_dir) / "gnome-mcp-config.json"

@@ -223,6 +223,17 @@ Config:
 }
 ```
 
+The returned URI or path points to a private copy in
+`${XDG_CACHE_HOME:-~/.cache}/gnome-mcp-screenshots`. The capture source stays
+where the desktop saved it.
+
+#### `cleanup_screenshots`
+
+Deletes the managed copies and reports the number deleted and the number
+that could not be deleted. Set `older_than_seconds` to keep newer copies.
+The default clears all copies in the server's screenshot cache. The tool is
+enabled through the same `screenshot` configuration entry as `take_screenshot`.
+
 #### `get_workspace_state`
 
 This optional GNOME Shell 51 extension reports the zero-based active

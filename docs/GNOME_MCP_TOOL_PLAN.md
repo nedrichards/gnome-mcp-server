@@ -28,8 +28,9 @@ side effects, and server configuration and backend permissions control access.
    for screen, window, area and active window, using Screenshot portal v3
    `AvailableTargets`. Private-bus fixtures cover v2, unavailable scopes and
    the requested capture scope. The local desktop reports v2. Verify the
-   dialog and image handling on a v3 desktop with MCP clients. Defer deletion
-   until the server owns a capture directory and has a retention policy.
+   dialog and image handling on a v3 desktop with MCP clients. Captures are
+   copied to a private cache, where `cleanup_screenshots` can remove them
+   explicitly by age or clear the cache.
    [Screenshot portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)
 2. **Narrow setting changes.** `set_power_profile` is opt-in and verifies the
    active profile after the write. `set_brightness` is opt-in and targets one

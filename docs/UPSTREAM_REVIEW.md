@@ -25,12 +25,12 @@ and client and desktop validation.
 | List workspaces | The `window_management` action `list_workspaces` reports indexes, active state and window counts through the GNOME MCP Workspaces extension. Older installations can use the existing Shell Eval route. |
 | Get monitors | Implemented as read-only `get_monitors` using Mutter DisplayConfig.GetCurrentState. Reports connectors/current modes and logical positions/scales/transforms, including mirrors and disabled outputs. Omits hardware serial numbers. No Shell Eval is needed. |
 | Non-interactive screenshots | Already supported, including upstream #4's Shell fallback. Portal cancellation or permission refusal is now final; a fallback must not capture after cancellation. Desktop policy can still require interaction. |
-| Window/area screenshots | Screenshot portal v3 advertises user-selected window and area targets and an active-window target. Probe availability on the installed backend and preserve the requested scope on cancellation or failure. Arbitrary window IDs and rectangles would need a separate backend contract. |
+| Window/area screenshots | `take_screenshot.target` supports user-selected window and area targets and the active window when advertised by Screenshot portal v3. |
 | Delayed notifications | Needs bounded, cancellable scheduling and a defined outcome when the stdio client disconnects. Current notifications remain immediate; no detached or persistent queue is added. |
 | Power profiles/battery/brightness/lock | Separate value/read/action operations are appropriate; they do not fit the existing required boolean `enabled`. Candidate services are power-profiles-daemon, UPower, GNOME SettingsDaemon Power and ScreenSaver. These require their own service/error tests before exposure. |
 | Mouse/keyboard/search input | Requires a consented RemoteDesktop session (or a deliberately installed Shell extension), with session lifecycle and cancellation. Shell Eval and external command execution are not substitutes for that consent contract. |
 | Pick color | Supported by the interactive Screenshot portal. A future dedicated tool can return RGB without producing a screenshot file. |
-| Clean screenshots | Needs an ownership-scoped capture directory and retention rules first. Do not delete arbitrary user screenshots or paths supplied by another process. |
+| Clean screenshots | `cleanup_screenshots` removes the server's private capture copies, with an optional minimum age. |
 | Ping/enabled state/extension controls | `ping` reports server availability. Opt-in `get_enabled` and `set_enabled` manage the bundled GNOME MCP Workspaces extension through GNOME Shell Extensions. |
 | Open web URLs | `open_file` dispatches HTTP and HTTPS URLs through GIO's default URI handler, with the existing xdg-open fallback. |
 

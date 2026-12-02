@@ -15,6 +15,7 @@ pub mod pick_color;
 pub mod power_status;
 pub mod quick_settings;
 pub mod screenshot;
+pub mod screenshot_store;
 pub mod utility;
 pub mod wallpaper;
 pub mod window_management;

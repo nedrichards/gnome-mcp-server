@@ -7,19 +7,22 @@ use std::{collections::HashMap, process::Stdio, time::Duration};
 use serde_json::{json, Value};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{ChildStdin, Command},
+    process::{Child, ChildStdin, Command},
     sync::mpsc,
     time::timeout,
 };
-use zbus::{fdo, message::Header, OwnedObjectPath, OwnedVariant};
+use zbus::{fdo, message::Header, Connection, OwnedObjectPath, OwnedVariant};
 
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const DEADLINE: Duration = Duration::from_secs(5);
 
-struct PendingPicker(mpsc::UnboundedSender<String>);
+struct ScreenshotPortal {
+    picker_started: mpsc::UnboundedSender<String>,
+    screenshot_uri: Option<String>,
+}
 
 #[zbus::interface(name = "org.freedesktop.portal.Screenshot")]
-impl PendingPicker {
+impl ScreenshotPortal {
     #[zbus(property, name = "version")]
     fn version(&self) -> u32 {
         2
@@ -34,10 +37,30 @@ impl PendingPicker {
         let sender = header.sender().unwrap().to_string();
         let component = sender.trim_start_matches(':').replace('.', "_");
         let token = <&str>::try_from(&options["handle_token"]).unwrap();
-        self.0.send(sender).unwrap();
+        self.picker_started.send(sender).unwrap();
         format!("{PORTAL_PATH}/request/{component}/{token}")
             .try_into()
             .unwrap()
+    }
+
+    async fn screenshot(
+        &self,
+        _parent: &str,
+        options: Options,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        let uri = self.screenshot_uri.as_deref().unwrap();
+        response(
+            connection,
+            header.sender().unwrap().as_str(),
+            <&str>::try_from(&options["handle_token"]).unwrap(),
+            HashMap::from([(
+                "uri".into(),
+                OwnedVariant::try_from(zbus::wire::Variant::from(uri)).unwrap(),
+            )]),
+        )
+        .await
     }
 }
 
@@ -48,6 +71,38 @@ async fn send(stdin: &mut ChildStdin, message: Value) {
         .unwrap();
 }
 
+async fn tool_call(stdin: &mut ChildStdin, id: u32, name: &str, arguments: Value) {
+    send(
+        stdin,
+        json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {
+                "name": name, "arguments": arguments,
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }
+            }
+        }),
+    )
+    .await;
+}
+
+fn fixture_server(bus: &test_support::SessionBus, directory: &std::path::Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_gnome-mcp-server"))
+        .current_dir(directory)
+        .env("DBUS_SESSION_BUS_ADDRESS", bus.address())
+        .env("XDG_CONFIG_HOME", directory)
+        .env("XDG_CONFIG_DIRS", directory)
+        .env("XDG_CACHE_HOME", directory)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap()
+}
+
 #[tokio::test]
 async fn sdk_keeps_stdio_responsive_and_releases_pending_portal_requests() {
     let bus = test_support::SessionBus::start().await;
@@ -55,7 +110,13 @@ async fn sdk_keeps_stdio_responsive_and_releases_pending_portal_requests() {
     let portal = bus
         .builder()
         .name("org.freedesktop.portal.Desktop")
-        .serve_at(PORTAL_PATH, PendingPicker(started))
+        .serve_at(
+            PORTAL_PATH,
+            ScreenshotPortal {
+                picker_started: started,
+                screenshot_uri: None,
+            },
+        )
         .build()
         .await
         .unwrap();
@@ -137,4 +198,93 @@ async fn sdk_keeps_stdio_responsive_and_releases_pending_portal_requests() {
         .unwrap()
         .unwrap()
         .success());
+}
+
+#[tokio::test]
+async fn screenshot_cleanup_removes_the_server_copy_and_preserves_the_portal_file() {
+    let bus = test_support::SessionBus::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original.png");
+    std::fs::write(&original, b"fixture image").unwrap();
+    let _portal = bus
+        .builder()
+        .name("org.freedesktop.portal.Desktop")
+        .serve_at(
+            PORTAL_PATH,
+            ScreenshotPortal {
+                picker_started: mpsc::unbounded_channel().0,
+                screenshot_uri: Some(format!("file://{}", original.display())),
+            },
+        )
+        .build()
+        .await
+        .unwrap();
+    let mut child = fixture_server(&bus, directory.path());
+    let mut stdin = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+
+    tool_call(&mut stdin, 1, "take_screenshot", json!({})).await;
+    let reply: Value = serde_json::from_str(
+        &timeout(DEADLINE, replies.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let path = reply["result"]["structuredContent"]["result"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("Screenshot taken. File saved to: file://")
+        .unwrap();
+    let path = std::path::Path::new(path);
+    assert!(path.starts_with(directory.path().join("gnome-mcp-screenshots")));
+    assert_eq!(std::fs::read(path).unwrap(), b"fixture image");
+    tool_call(&mut stdin, 2, "cleanup_screenshots", json!({})).await;
+    let reply: Value = serde_json::from_str(
+        &timeout(DEADLINE, replies.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        reply["result"]["structuredContent"]["result"],
+        json!({"deleted": 1, "failed": 0}),
+        "{reply}"
+    );
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(original).unwrap(), b"fixture image");
+    drop(stdin);
+    assert!(timeout(DEADLINE, child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+}
+
+type Options = HashMap<String, OwnedVariant>;
+
+async fn response(
+    connection: &Connection,
+    sender: &str,
+    token: &str,
+    results: Options,
+) -> OwnedObjectPath {
+    let component = sender.trim_start_matches(':').replace('.', "_");
+    let request =
+        OwnedObjectPath::try_from(format!("{PORTAL_PATH}/request/{component}/{token}")).unwrap();
+    connection
+        .emit_signal(
+            Some(sender),
+            request.as_str(),
+            "org.freedesktop.portal.Request",
+            "Response",
+            &(0u32, results),
+        )
+        .await
+        .unwrap();
+    request
 }

@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 
 use crate::mcp::{output_schema, ToolParams, ToolProvider};
 
+use super::screenshot_store::{capture_directory, import_capture, import_capture_uri};
+
 #[derive(Default)]
 pub struct Screenshot;
 
@@ -91,7 +93,9 @@ impl ToolProvider for Screenshot {
                 let connection = zbus::Connection::session()
                     .await
                     .context("Could not connect to the screenshot portal")?;
-                take_targeted_screenshot(connection, target, interactive).await
+                let uri = take_targeted_screenshot(connection, target, interactive).await?;
+                let managed = import_capture_uri(&uri).await?;
+                Ok(format!("Screenshot taken. File saved to: {managed}"))
             }
             None => take_screenshot_portal(interactive).await,
         })
@@ -122,10 +126,7 @@ async fn take_targeted_screenshot(
         .set_interactive(interactive)
         .set_target(flag);
     let response = proxy.screenshot(None, options).await?.response()?;
-    Ok(format!(
-        "Screenshot taken. File saved to: {}",
-        response.uri()
-    ))
+    Ok(response.uri().to_string())
 }
 
 async fn take_screenshot_portal(interactive: bool) -> Result<String> {
@@ -137,17 +138,19 @@ async fn take_screenshot_portal(interactive: bool) -> Result<String> {
             .send()
             .await?
             .response()?;
-        let uri = response.uri();
-        Ok(if interactive {
-            format!("Interactive screenshot completed. File saved to: {uri}")
-        } else {
-            format!("Screenshot taken. File saved to: {uri}")
-        })
+        Ok(response.uri().to_string())
     }
     .await;
 
     match portal_result {
-        Ok(result) => Ok(result),
+        Ok(uri) => {
+            let managed = import_capture_uri(&uri).await?;
+            Ok(if interactive {
+                format!("Interactive screenshot completed. File saved to: {managed}")
+            } else {
+                format!("Screenshot taken. File saved to: {managed}")
+            })
+        }
         Err(portal_error) if !fallback_allowed(&portal_error) => Err(portal_error.into()),
         Err(portal_error) => {
             let shell_result = if interactive {
@@ -175,23 +178,29 @@ async fn take_screenshot_shell() -> Result<String> {
     )
     .await?;
 
-    let filename = format!(
-        "/tmp/gnome-mcp-screenshot-{}.png",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_secs()
-    );
+    let directory = capture_directory()?;
+    let staging = tempfile::Builder::new()
+        .prefix(".shell-")
+        .tempdir_in(&directory)?;
+    let filename = staging.path().join("screenshot.png");
+    let filename_str = filename
+        .to_str()
+        .context("Screenshot path is not valid UTF-8")?;
 
     let response = proxy
-        .call_method("Screenshot", &(false, false, filename.as_str()))
+        .call_method("Screenshot", &(false, false, filename_str))
         .await?;
     let (success, filename_used): (bool, String) = response.body().deserialize()?;
 
-    if success {
-        Ok(format!("Screenshot taken. File saved to: {filename_used}"))
-    } else {
-        Err(anyhow::anyhow!("GNOME Shell screenshot failed"))
-    }
+    ensure!(
+        success && filename_used == filename_str,
+        "GNOME Shell did not save the requested screenshot"
+    );
+    let managed = import_capture(&filename, &directory).await?;
+    Ok(format!(
+        "Screenshot taken. File saved to: {}",
+        managed.display()
+    ))
 }
 
 async fn take_interactive_screenshot_shell() -> Result<String> {
@@ -208,8 +217,9 @@ async fn take_interactive_screenshot_shell() -> Result<String> {
     let (success, uri): (bool, String) = response.body().deserialize()?;
 
     if success {
+        let managed = import_capture_uri(&uri).await?;
         Ok(format!(
-            "Interactive screenshot completed. File saved to: {uri}"
+            "Interactive screenshot completed. File saved to: {managed}"
         ))
     } else {
         Err(anyhow::anyhow!("GNOME Shell interactive screenshot failed"))

@@ -313,7 +313,10 @@ impl Config {
             crate::tools::quick_settings::QuickSettings::NAME => {
                 self.tools.quick_settings.is_some()
             }
-            crate::tools::screenshot::Screenshot::NAME => self.tools.screenshot.is_some(),
+            crate::tools::screenshot::Screenshot::NAME
+            | crate::tools::screenshot_store::CleanupScreenshots::NAME => {
+                self.tools.screenshot.is_some()
+            }
             crate::tools::window_management::WindowManagement::NAME => {
                 self.tools.window_management.is_some()
             }
