@@ -267,6 +267,103 @@ async fn screenshot_cleanup_removes_the_server_copy_and_preserves_the_portal_fil
 
 type Options = HashMap<String, OwnedVariant>;
 
+struct Notifications(mpsc::UnboundedSender<String>);
+
+#[zbus::interface(name = "org.freedesktop.portal.Notification")]
+impl Notifications {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        2
+    }
+
+    fn add_notification(&self, id: &str, options: Options) {
+        assert!(id.starts_with("gnome-mcp-"));
+        self.0
+            .send(<&str>::try_from(&options["title"]).unwrap().to_owned())
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn delayed_notifications_allow_other_calls_and_stop_at_eof() {
+    let bus = test_support::SessionBus::start().await;
+    let (sent, mut notifications) = mpsc::unbounded_channel();
+    let _portal = bus
+        .builder()
+        .name("org.freedesktop.portal.Desktop")
+        .serve_at(PORTAL_PATH, Notifications(sent))
+        .build()
+        .await
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = fixture_server(&bus, directory.path());
+    let mut stdin = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+    let start = tokio::time::Instant::now();
+
+    tool_call(
+        &mut stdin,
+        1,
+        "send_notification",
+        json!({"summary": "Delayed", "body": "", "delay_seconds": 1}),
+    )
+    .await;
+    tool_call(&mut stdin, 2, "ping", json!({})).await;
+    let reply: Value = serde_json::from_str(
+        &timeout(DEADLINE, replies.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply["id"], 2, "{reply}");
+    assert!(reply["result"]["structuredContent"]["result"]["version"].is_string());
+    assert_eq!(
+        timeout(DEADLINE, notifications.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        "Delayed"
+    );
+    assert!(start.elapsed() >= Duration::from_secs(1));
+    let reply: Value = serde_json::from_str(
+        &timeout(DEADLINE, replies.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert_eq!(reply["result"]["isError"], false);
+
+    tool_call(
+        &mut stdin,
+        3,
+        "send_notification",
+        json!({"summary": "Discard", "body": "", "delay_seconds": 30}),
+    )
+    .await;
+    tool_call(&mut stdin, 4, "ping", json!({})).await;
+    let reply: Value = serde_json::from_str(
+        &timeout(DEADLINE, replies.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reply["id"], 4);
+    drop(stdin);
+    assert!(timeout(DEADLINE, child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+    assert!(notifications.try_recv().is_err());
+}
+
 async fn response(
     connection: &Connection,
     sender: &str,

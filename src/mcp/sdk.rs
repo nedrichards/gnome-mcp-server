@@ -24,7 +24,9 @@ use tokio::{
     sync::{watch, Mutex},
 };
 
-use crate::tools::{pick_color::PickColor, screenshot::Screenshot, utility::Ping};
+use crate::tools::{
+    notifications::Notifications, pick_color::PickColor, screenshot::Screenshot, utility::Ping,
+};
 
 use super::providers::{
     execute_tool, has_structured_output, list_resources, list_tools, resource_for_uri,
@@ -168,7 +170,8 @@ impl ServerHandler for SdkServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        let independent = request.name == Ping::NAME;
+        // A delayed notification or health check does not need the desktop lock.
+        let independent = matches!(request.name.as_ref(), Notifications::NAME | Ping::NAME);
         let operation = async {
             let _desktop = if independent {
                 None
@@ -179,7 +182,7 @@ impl ServerHandler for SdkServer {
         };
         let cancellable_portal =
             request.name == PickColor::NAME || request.name == Screenshot::NAME;
-        let payload = if cancellable_portal {
+        let payload = if cancellable_portal || request.name == Notifications::NAME {
             let mut input_closed = self.input_closed.clone();
             let cancelled = async {
                 tokio::select! {
@@ -187,10 +190,15 @@ impl ServerHandler for SdkServer {
                     _ = input_closed.wait_for(|closed| *closed) => {}
                 }
             };
-            // Dropping the operation disconnects its dedicated portal connection.
+            let message = if cancellable_portal {
+                "Desktop portal request was cancelled"
+            } else {
+                "Tool call was cancelled"
+            };
+            // Dropping the operation cancels a timer or disconnects its portal caller.
             tokio::select! {
                 biased;
-                () = cancelled => json!({"success": false, "error": "Desktop portal request was cancelled"}),
+                () = cancelled => json!({"success": false, "error": message}),
                 result = operation => result?,
             }
         } else {

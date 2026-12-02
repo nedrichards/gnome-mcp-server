@@ -91,6 +91,7 @@ with session() as modern:
     })
     assert disabled["error"]["code"] == -32602, disabled
     for index, (name, arguments) in enumerate([
+        ("send_notification", {"summary": "Fixture", "body": "", "delay_seconds": 301}),
         ("cleanup_screenshots", {"path": "/tmp"}),
     ], 8):
         invalid = request(modern, index, "tools/call", {

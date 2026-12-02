@@ -56,12 +56,9 @@ side effects, and server configuration and backend permissions control access.
    and change the bundled extension's enabled state.
    [GNOME window introspection discussion](https://discourse.gnome.org/t/unable-to-call-the-remote-getwindows-gnome-method-via-dbus/21201) ·
    [Mutter workspace manager](https://mutter.gnome.org/meta/class.WorkspaceManager.html)
-4. **Defer unattended desktop control.** Keep notifications immediate until
-   a concrete workflow needs a bounded, cancellable timer. A persistent reminder
-   belongs in a desktop reminder service. Revisit input injection only for a
-   concrete workflow with a visible, revocable RemoteDesktop portal session.
-   Arbitrary shell commands, clipboard reads and credential retrieval are
-   outside this expansion.
+4. **Delayed notifications.** A notification call can wait up
+   to 300 seconds and is cancelled when the request or connection ends.
+   Desktop input still needs a visible, revocable RemoteDesktop portal session.
    [RemoteDesktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
 
 ## Verification before enabling a new tool

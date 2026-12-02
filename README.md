@@ -86,6 +86,9 @@ file supplies a `tools` object, that object selects the available tools.
 #### `send_notification`
 - **summary** (string, required): Notification title
 - **body** (string, required): Notification content
+- **delay_seconds** (integer, optional): Wait 0 to 300 seconds before sending.
+  The call completes after the portal acknowledges the notification. Cancel the
+  call or close the MCP connection to discard a pending notification.
 
 #### `ping`
 
