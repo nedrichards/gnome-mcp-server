@@ -25,7 +25,11 @@ use tokio::{
 };
 
 use crate::tools::{
-    notifications::Notifications, pick_color::PickColor, screenshot::Screenshot, utility::Ping,
+    desktop_input::{self, DesktopInput},
+    notifications::Notifications,
+    pick_color::PickColor,
+    screenshot::Screenshot,
+    utility::Ping,
 };
 
 use super::providers::{
@@ -75,6 +79,7 @@ pub async fn run() -> anyhow::Result<()> {
     .serve((StdioInput { reader, closed }, writer))
     .await?;
     server.waiting().await?;
+    desktop_input::end_session().await;
     Ok(())
 }
 
@@ -170,8 +175,12 @@ impl ServerHandler for SdkServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        // A delayed notification or health check does not need the desktop lock.
-        let independent = matches!(request.name.as_ref(), Notifications::NAME | Ping::NAME);
+        // Timers and remote-input consent have their own limits and must not
+        // block unrelated desktop calls or a server health check.
+        let independent = matches!(
+            request.name.as_ref(),
+            Notifications::NAME | DesktopInput::NAME | Ping::NAME
+        );
         let operation = async {
             let _desktop = if independent {
                 None
@@ -182,7 +191,11 @@ impl ServerHandler for SdkServer {
         };
         let cancellable_portal =
             request.name == PickColor::NAME || request.name == Screenshot::NAME;
-        let payload = if cancellable_portal || request.name == Notifications::NAME {
+        let payload = if cancellable_portal
+            || matches!(
+                request.name.as_ref(),
+                Notifications::NAME | DesktopInput::NAME
+            ) {
             let mut input_closed = self.input_closed.clone();
             let cancelled = async {
                 tokio::select! {

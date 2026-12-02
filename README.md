@@ -237,6 +237,24 @@ that could not be deleted. Set `older_than_seconds` to keep newer copies.
 The default clears all copies in the server's screenshot cache. The tool is
 enabled through the same `screenshot` configuration entry as `take_screenshot`.
 
+#### `desktop_input`
+
+Enable with `"desktop_input": {}`. Call with `action: "start"` and set
+`pointer`, `keyboard`, or both to `true`. Approve access in the desktop
+portal dialog, then check which devices were granted. A session lasts up
+to 60 seconds. Use `status` to check it and `stop` to release it. The desktop
+can revoke access, and closing the MCP connection ends the session.
+
+| Action | Arguments |
+| --- | --- |
+| `mouse_move` | Relative logical-pixel offsets `dx` and `dy` |
+| `mouse_click`, `mouse_double_click`, `mouse_down`, `mouse_up` | `button` of `left`, `right`, or `middle` |
+| `mouse_drag` | `button`, `dx`, and `dy` |
+| `mouse_scroll` | Optional `horizontal` and `vertical` steps. Positive values move right and down. |
+| `key_press` | `key` as a character, a name such as `Return` or `Left`, or a numeric X11 keysym |
+| `key_combo` | `key` and an array of `modifiers` chosen from `ctrl`, `alt`, `shift`, and `super` |
+| `type_text` | Up to 256 printable characters in `text`. Input goes to the focused surface. |
+
 #### `get_workspace_state`
 
 This optional GNOME Shell 51 extension reports the zero-based active

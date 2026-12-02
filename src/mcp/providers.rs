@@ -14,6 +14,7 @@ register_providers! {
     tools: [
         crate::tools::notifications::Notifications,
         crate::tools::utility::Ping,
+        crate::tools::desktop_input::DesktopInput,
         crate::tools::utility::GetEnabled,
         crate::tools::utility::SetEnabled,
         crate::tools::utility::GnomeSearch,

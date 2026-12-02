@@ -7,7 +7,8 @@ rust-version = "1.95"
 
 [dependencies]
 anyhow = "1.0"
-ashpd = { version = "0.14", features = ["notification", "screenshot", "wallpaper"] }
+ashpd = { version = "0.14", features = ["notification", "remote_desktop", "screencast", "screenshot", "wallpaper"] }
+futures-util = "0.3"
 gio = "0.20"
 ical_vcard = "0.5"
 jiff = { version = "0.2", default-features = false, features = ["std", "serde", "tzdb-zoneinfo"] }

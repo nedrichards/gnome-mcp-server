@@ -56,9 +56,11 @@ side effects, and server configuration and backend permissions control access.
    and change the bundled extension's enabled state.
    [GNOME window introspection discussion](https://discourse.gnome.org/t/unable-to-call-the-remote-getwindows-gnome-method-via-dbus/21201) ·
    [Mutter workspace manager](https://mutter.gnome.org/meta/class.WorkspaceManager.html)
-4. **Delayed notifications.** A notification call can wait up
-   to 300 seconds and is cancelled when the request or connection ends.
-   Desktop input still needs a visible, revocable RemoteDesktop portal session.
+4. **Delayed notifications and desktop input.** A notification call can wait
+   up to 300 seconds and is cancelled when the request or connection ends.
+   The opt-in desktop input tool asks the RemoteDesktop portal for consent and
+   expires after 60 seconds. It sends relative pointer and keyboard events
+   using the devices granted for that session.
    [RemoteDesktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
 
 ## Verification before enabling a new tool

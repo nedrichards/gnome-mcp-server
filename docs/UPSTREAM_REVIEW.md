@@ -27,9 +27,9 @@ and client and desktop validation.
 | Non-interactive screenshots | Already supported, including upstream #4's Shell fallback. Portal cancellation or permission refusal is now final; a fallback must not capture after cancellation. Desktop policy can still require interaction. |
 | Window/area screenshots | `take_screenshot.target` supports user-selected window and area targets and the active window when advertised by Screenshot portal v3. |
 | Delayed notifications | `send_notification.delay_seconds` waits for up to 300 seconds and is cancelled with the MCP request or connection. |
-| Power profiles/battery/brightness/lock | Separate value/read/action operations are appropriate; they do not fit the existing required boolean `enabled`. Candidate services are power-profiles-daemon, UPower, GNOME SettingsDaemon Power and ScreenSaver. These require their own service/error tests before exposure. |
-| Mouse/keyboard/search input | Requires a consented RemoteDesktop session (or a deliberately installed Shell extension), with session lifecycle and cancellation. Shell Eval and external command execution are not substitutes for that consent contract. |
-| Pick color | Supported by the interactive Screenshot portal. A future dedicated tool can return RGB without producing a screenshot file. |
+| Power profiles/battery/brightness/lock | `get_power_status`, `set_power_profile`, `set_brightness`, and `lock_session` use the corresponding desktop services. |
+| Mouse/keyboard/search input | Opt-in `desktop_input` sends pointer and keyboard events after RemoteDesktop portal consent. Opt-in `gnome_search` fills in the overview search entry through the extension. |
+| Pick color | `pick_color` returns sRGB and hex from the interactive Screenshot portal. |
 | Clean screenshots | `cleanup_screenshots` removes the server's private capture copies, with an optional minimum age. |
 | Ping/enabled state/extension controls | `ping` reports server availability. Opt-in `get_enabled` and `set_enabled` manage the bundled GNOME MCP Workspaces extension through GNOME Shell Extensions. |
 | Open web URLs | `open_file` dispatches HTTP and HTTPS URLs through GIO's default URI handler, with the existing xdg-open fallback. |

@@ -364,6 +364,16 @@ async fn delayed_notifications_allow_other_calls_and_stop_at_eof() {
     assert!(notifications.try_recv().is_err());
 }
 
+struct RemoteDesktop(mpsc::UnboundedSender<String>);
+struct RemoteSession(mpsc::UnboundedSender<String>);
+
+#[zbus::interface(name = "org.freedesktop.portal.Session")]
+impl RemoteSession {
+    fn close(&self) {
+        self.0.send("closed".into()).unwrap();
+    }
+}
+
 async fn response(
     connection: &Connection,
     sender: &str,
@@ -384,4 +394,186 @@ async fn response(
         .await
         .unwrap();
     request
+}
+
+#[zbus::interface(name = "org.freedesktop.portal.RemoteDesktop")]
+impl RemoteDesktop {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        2
+    }
+
+    #[zbus(property)]
+    fn available_device_types(&self) -> u32 {
+        3
+    }
+
+    async fn create_session(
+        &self,
+        options: Options,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        let sender = header.sender().unwrap();
+        let component = sender.as_str().trim_start_matches(':').replace('.', "_");
+        let token = <&str>::try_from(&options["session_handle_token"]).unwrap();
+        let session_path = format!("{PORTAL_PATH}/session/{component}/{token}");
+        connection
+            .object_server()
+            .at(session_path.as_str(), RemoteSession(self.0.clone()))
+            .await
+            .unwrap();
+        response(
+            connection,
+            sender.as_str(),
+            <&str>::try_from(&options["handle_token"]).unwrap(),
+            HashMap::from([(
+                "session_handle".into(),
+                OwnedVariant::try_from(zbus::wire::Variant::from(session_path.as_str())).unwrap(),
+            )]),
+        )
+        .await
+    }
+
+    async fn select_devices(
+        &self,
+        _session: OwnedObjectPath,
+        options: Options,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        assert_eq!(u32::try_from(&options["types"]).unwrap(), 3);
+        assert!(!options.contains_key("restore_token"));
+        response(
+            connection,
+            header.sender().unwrap().as_str(),
+            <&str>::try_from(&options["handle_token"]).unwrap(),
+            HashMap::new(),
+        )
+        .await
+    }
+
+    async fn start(
+        &self,
+        _session: OwnedObjectPath,
+        _parent: &str,
+        options: Options,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> OwnedObjectPath {
+        response(
+            connection,
+            header.sender().unwrap().as_str(),
+            <&str>::try_from(&options["handle_token"]).unwrap(),
+            HashMap::from([("devices".into(), OwnedVariant::from(3u32))]),
+        )
+        .await
+    }
+
+    fn notify_pointer_button(
+        &self,
+        _session: OwnedObjectPath,
+        _options: Options,
+        button: i32,
+        state: u32,
+    ) {
+        self.0.send(format!("button {button} {state}")).unwrap();
+    }
+
+    fn notify_pointer_motion(
+        &self,
+        _session: OwnedObjectPath,
+        _options: Options,
+        dx: f64,
+        dy: f64,
+    ) {
+        self.0.send(format!("motion {dx} {dy}")).unwrap();
+    }
+
+    fn notify_keyboard_keysym(
+        &self,
+        _session: OwnedObjectPath,
+        _options: Options,
+        key: i32,
+        state: u32,
+    ) {
+        self.0.send(format!("key {key:x} {state}")).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn desktop_input_requires_consent_and_releases_the_session_at_eof() {
+    let bus = test_support::SessionBus::start().await;
+    let (events, mut received) = mpsc::unbounded_channel();
+    let _portal = bus
+        .builder()
+        .name("org.freedesktop.portal.Desktop")
+        .serve_at(PORTAL_PATH, RemoteDesktop(events))
+        .build()
+        .await
+        .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("gnome-mcp-config.json"),
+        r#"{"tools":{"desktop_input":{}}}"#,
+    )
+    .unwrap();
+    let mut child = fixture_server(&bus, directory.path());
+    let mut stdin = child.stdin.take().unwrap();
+    let mut replies = BufReader::new(child.stdout.take().unwrap()).lines();
+
+    for (id, arguments, error) in [
+        (1, json!({"action": "mouse_move", "dx": 10, "dy": -8}), true),
+        (
+            2,
+            json!({"action": "start", "pointer": true, "keyboard": true}),
+            false,
+        ),
+        (
+            3,
+            json!({"action": "mouse_drag", "button": "left", "dx": 10, "dy": -8}),
+            false,
+        ),
+        (
+            4,
+            json!({"action": "key_combo", "modifiers": ["ctrl"], "key": "a"}),
+            false,
+        ),
+        (5, json!({"action": "type_text", "text": "λ"}), false),
+        (6, json!({"action": "mouse_down", "button": "right"}), false),
+    ] {
+        tool_call(&mut stdin, id, "desktop_input", arguments).await;
+        let reply: Value = serde_json::from_str(
+            &timeout(DEADLINE, replies.next_line())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reply["id"], id);
+        assert_eq!(reply["result"]["isError"], error, "{reply}");
+    }
+    drop(stdin);
+    assert!(timeout(DEADLINE, child.wait())
+        .await
+        .unwrap()
+        .unwrap()
+        .success());
+    for expected in [
+        "button 272 1",
+        "motion 10 -8",
+        "button 272 0",
+        "key ffe3 1",
+        "key 61 1",
+        "key 61 0",
+        "key ffe3 0",
+        "key 10003bb 1",
+        "key 10003bb 0",
+        "button 273 1",
+        "closed",
+    ] {
+        assert_eq!(received.try_recv().unwrap(), expected);
+    }
+    assert!(received.try_recv().is_err());
 }

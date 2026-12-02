@@ -169,6 +169,7 @@ impl Default for ResourcesConfig {
 pub struct ToolsConfig {
     pub notifications: Option<NotificationsConfig>,
     pub ping: Option<EmptyToolConfig>,
+    pub desktop_input: Option<EmptyToolConfig>,
     pub extension_controls: Option<EmptyToolConfig>,
     pub gnome_search: Option<EmptyToolConfig>,
     pub applications: Option<ApplicationsToolConfig>,
@@ -200,6 +201,7 @@ impl Default for ToolsConfig {
         Self {
             notifications: Some(NotificationsConfig::default()),
             ping: Some(EmptyToolConfig::default()),
+            desktop_input: None,
             extension_controls: None,
             gnome_search: None,
             applications: Some(ApplicationsToolConfig::default()),
@@ -288,6 +290,7 @@ impl Config {
         match T::NAME {
             crate::tools::notifications::Notifications::NAME => self.tools.notifications.is_some(),
             crate::tools::utility::Ping::NAME => self.tools.ping.is_some(),
+            crate::tools::desktop_input::DesktopInput::NAME => self.tools.desktop_input.is_some(),
             crate::tools::utility::GetEnabled::NAME | crate::tools::utility::SetEnabled::NAME => {
                 self.tools.extension_controls.is_some()
             }

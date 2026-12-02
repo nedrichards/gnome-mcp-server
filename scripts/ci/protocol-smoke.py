@@ -71,7 +71,7 @@ with session() as modern:
     names = {tool["name"] for tool in listing["tools"]}
     assert {"get_power_status", "pick_color", "ping", "cleanup_screenshots"} <= names
     assert {"set_power_profile", "set_brightness", "lock_session"}.isdisjoint(names), listing
-    assert {"gnome_search", "get_enabled", "set_enabled"}.isdisjoint(names), listing
+    assert {"desktop_input", "gnome_search", "get_enabled", "set_enabled"}.isdisjoint(names), listing
     power = next(tool for tool in listing["tools"] if tool["name"] == "get_power_status")
     assert power["outputSchema"]["type"] == "object", power
     assert power["annotations"]["readOnlyHint"] is True, power
@@ -101,13 +101,16 @@ with session() as modern:
 
 with TemporaryDirectory() as config_dir:
     config = Path(config_dir) / "gnome-mcp-config.json"
-    config.write_text('{"tools":{"extension_controls":{},"gnome_search":{}}}')
+    config.write_text('{"tools":{"desktop_input":{},"extension_controls":{},"gnome_search":{}}}')
     with session(cwd=config_dir) as controls:
         listing = request(controls, 1, "tools/list", discovery_params)["result"]
         assert {tool["name"] for tool in listing["tools"]} == {
-            "get_enabled", "set_enabled", "gnome_search",
+            "desktop_input", "get_enabled", "set_enabled", "gnome_search",
         }, listing
         for index, (name, arguments) in enumerate([
+            ("desktop_input", {"action": "start"}),
+            ("desktop_input", {"action": "key_combo", "modifiers": ["ctrl", "ctrl"], "key": "a"}),
+            ("desktop_input", {"action": "type_text", "text": "first\nsecond"}),
             ("set_enabled", {"enabled": True, "uuid": "another-extension"}),
             ("gnome_search", {"query": " "}),
         ], 2):

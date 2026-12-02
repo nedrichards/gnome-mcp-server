@@ -2,6 +2,7 @@ pub mod applications;
 pub mod audio;
 pub mod brightness;
 pub mod compose_email;
+pub mod desktop_input;
 mod evolution_search;
 pub mod find_contacts;
 pub mod find_events;
