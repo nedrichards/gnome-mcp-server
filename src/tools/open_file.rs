@@ -36,11 +36,12 @@ async fn open_file(path: &str) -> Result<String> {
 }
 
 async fn try_gio_launch(path: &str) -> Result<String> {
+    if path.starts_with("http://") || path.starts_with("https://") {
+        gio::AppInfo::launch_default_for_uri(path, gio::AppLaunchContext::NONE)?;
+        return Ok("Opened URL with the default application via GIO".into());
+    }
     // Convert path to GFile
-    let file = if path.starts_with("http://")
-        || path.starts_with("https://")
-        || path.starts_with("file://")
-    {
+    let file = if path.starts_with("file://") {
         gio::File::for_uri(path)
     } else {
         gio::File::for_path(path)

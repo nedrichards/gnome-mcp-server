@@ -32,7 +32,7 @@ and client and desktop validation.
 | Pick color | Supported by the interactive Screenshot portal. A future dedicated tool can return RGB without producing a screenshot file. |
 | Clean screenshots | Needs an ownership-scoped capture directory and retention rules first. Do not delete arbitrary user screenshots or paths supplied by another process. |
 | Ping/enabled state/extension controls | The server already has MCP initialization and configuration-based tool listing. No Shell extension is shipped, so extension enable/disable controls would be inert. |
-| Open web URLs | Already supported by `open_file` (GIO/xdg-open). This update does not launch an external application during tests. |
+| Open web URLs | `open_file` dispatches HTTP and HTTPS URLs through GIO's default URI handler, with the existing xdg-open fallback. |
 
 The monitor wire signature is checked against the
 [Mutter GNOME 51 interface](https://github.com/GNOME/mutter/blob/gnome-51/data/dbus-interfaces/org.gnome.Mutter.DisplayConfig.xml).
