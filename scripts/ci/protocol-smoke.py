@@ -69,8 +69,9 @@ with session() as modern:
     assert listing["ttlMs"] == 0 and listing["cacheScope"] == "private", listing
     assert listing["_meta"]["io.modelcontextprotocol/serverInfo"]["name"] == "gnome-mcp-server"
     names = {tool["name"] for tool in listing["tools"]}
-    assert {"get_power_status", "pick_color"} <= names
+    assert {"get_power_status", "pick_color", "ping"} <= names
     assert {"set_power_profile", "set_brightness", "lock_session"}.isdisjoint(names), listing
+    assert {"gnome_search", "get_enabled", "set_enabled"}.isdisjoint(names), listing
     power = next(tool for tool in listing["tools"] if tool["name"] == "get_power_status")
     assert power["outputSchema"]["type"] == "object", power
     assert power["annotations"]["readOnlyHint"] is True, power
@@ -89,6 +90,23 @@ with session() as modern:
         "name": "set_power_profile", "arguments": {"profile": "balanced"}, **discovery_params,
     })
     assert disabled["error"]["code"] == -32602, disabled
+
+with TemporaryDirectory() as config_dir:
+    config = Path(config_dir) / "gnome-mcp-config.json"
+    config.write_text('{"tools":{"extension_controls":{},"gnome_search":{}}}')
+    with session(cwd=config_dir) as controls:
+        listing = request(controls, 1, "tools/list", discovery_params)["result"]
+        assert {tool["name"] for tool in listing["tools"]} == {
+            "get_enabled", "set_enabled", "gnome_search",
+        }, listing
+        for index, (name, arguments) in enumerate([
+            ("set_enabled", {"enabled": True, "uuid": "another-extension"}),
+            ("gnome_search", {"query": " "}),
+        ], 2):
+            invalid = request(controls, index, "tools/call", {
+                "name": name, "arguments": arguments, **discovery_params,
+            })
+            assert invalid["error"]["code"] == -32602, invalid
 
 with TemporaryDirectory() as config_dir:
     config = Path(config_dir) / "gnome-mcp-config.json"

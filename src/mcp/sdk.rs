@@ -24,7 +24,7 @@ use tokio::{
     sync::{watch, Mutex},
 };
 
-use crate::tools::{pick_color::PickColor, screenshot::Screenshot};
+use crate::tools::{pick_color::PickColor, screenshot::Screenshot, utility::Ping};
 
 use super::providers::{
     execute_tool, has_structured_output, list_resources, list_tools, resource_for_uri,
@@ -168,8 +168,13 @@ impl ServerHandler for SdkServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
+        let independent = request.name == Ping::NAME;
         let operation = async {
-            let _desktop = self.desktop.lock().await;
+            let _desktop = if independent {
+                None
+            } else {
+                Some(self.desktop.lock().await)
+            };
             execute_tool(&request.name, &arguments).await
         };
         let cancellable_portal =

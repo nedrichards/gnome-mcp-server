@@ -22,7 +22,7 @@ and client and desktop validation.
 
 | Request | Evaluation and current disposition |
 | --- | --- |
-| List workspaces | Implemented as `window_management` action `list_workspaces`, reporting indexes, active state and window counts. It uses the existing Shell Eval route and its existing unsafe-mode requirement; the server never enables that mode. |
+| List workspaces | The `window_management` action `list_workspaces` reports indexes, active state and window counts through the GNOME MCP Workspaces extension. Older installations can use the existing Shell Eval route. |
 | Get monitors | Implemented as read-only `get_monitors` using Mutter DisplayConfig.GetCurrentState. Reports connectors/current modes and logical positions/scales/transforms, including mirrors and disabled outputs. Omits hardware serial numbers. No Shell Eval is needed. |
 | Non-interactive screenshots | Already supported, including upstream #4's Shell fallback. Portal cancellation or permission refusal is now final; a fallback must not capture after cancellation. Desktop policy can still require interaction. |
 | Window/area screenshots | Screenshot portal v3 advertises user-selected window and area targets and an active-window target. Probe availability on the installed backend and preserve the requested scope on cancellation or failure. Arbitrary window IDs and rectangles would need a separate backend contract. |
@@ -31,7 +31,7 @@ and client and desktop validation.
 | Mouse/keyboard/search input | Requires a consented RemoteDesktop session (or a deliberately installed Shell extension), with session lifecycle and cancellation. Shell Eval and external command execution are not substitutes for that consent contract. |
 | Pick color | Supported by the interactive Screenshot portal. A future dedicated tool can return RGB without producing a screenshot file. |
 | Clean screenshots | Needs an ownership-scoped capture directory and retention rules first. Do not delete arbitrary user screenshots or paths supplied by another process. |
-| Ping/enabled state/extension controls | The server already has MCP initialization and configuration-based tool listing. No Shell extension is shipped, so extension enable/disable controls would be inert. |
+| Ping/enabled state/extension controls | `ping` reports server availability. Opt-in `get_enabled` and `set_enabled` manage the bundled GNOME MCP Workspaces extension through GNOME Shell Extensions. |
 | Open web URLs | `open_file` dispatches HTTP and HTTPS URLs through GIO's default URI handler, with the existing xdg-open fallback. |
 
 The monitor wire signature is checked against the

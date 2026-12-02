@@ -13,6 +13,10 @@ register_providers! {
     ],
     tools: [
         crate::tools::notifications::Notifications,
+        crate::tools::utility::Ping,
+        crate::tools::utility::GetEnabled,
+        crate::tools::utility::SetEnabled,
+        crate::tools::utility::GnomeSearch,
         crate::tools::monitors::Monitors,
         crate::tools::power_status::PowerStatus,
         crate::tools::power_status::SetPowerProfile,

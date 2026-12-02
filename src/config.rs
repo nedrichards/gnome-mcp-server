@@ -168,6 +168,9 @@ impl Default for ResourcesConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolsConfig {
     pub notifications: Option<NotificationsConfig>,
+    pub ping: Option<EmptyToolConfig>,
+    pub extension_controls: Option<EmptyToolConfig>,
+    pub gnome_search: Option<EmptyToolConfig>,
     pub applications: Option<ApplicationsToolConfig>,
     pub open_file: Option<OpenFileConfig>,
     pub compose_email: Option<ComposeEmailConfig>,
@@ -189,10 +192,16 @@ pub struct ToolsConfig {
     pub keyring: Option<KeyringConfig>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct EmptyToolConfig {}
+
 impl Default for ToolsConfig {
     fn default() -> Self {
         Self {
             notifications: Some(NotificationsConfig::default()),
+            ping: Some(EmptyToolConfig::default()),
+            extension_controls: None,
+            gnome_search: None,
             applications: Some(ApplicationsToolConfig::default()),
             open_file: Some(OpenFileConfig::default()),
             compose_email: None,
@@ -278,6 +287,11 @@ impl Config {
     pub fn is_tool_enabled<T: ToolProvider>(&self) -> bool {
         match T::NAME {
             crate::tools::notifications::Notifications::NAME => self.tools.notifications.is_some(),
+            crate::tools::utility::Ping::NAME => self.tools.ping.is_some(),
+            crate::tools::utility::GetEnabled::NAME | crate::tools::utility::SetEnabled::NAME => {
+                self.tools.extension_controls.is_some()
+            }
+            crate::tools::utility::GnomeSearch::NAME => self.tools.gnome_search.is_some(),
             crate::tools::applications::Applications::NAME => self.tools.applications.is_some(),
             crate::tools::open_file::OpenFile::NAME => self.tools.open_file.is_some(),
             crate::tools::compose_email::ComposeEmail::NAME => self.tools.compose_email.is_some(),

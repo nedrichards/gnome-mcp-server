@@ -50,8 +50,9 @@ side effects, and server configuration and backend permissions control access.
    for reading the active workspace and workspace count. Its MCP provider is
    opt-in. A headless GNOME Shell 51.1 session verified load, response and
    removal of the D-Bus object on disable.
-   Defer window metadata and mutation until a concrete workflow calls for
-   a specific window and a defined consent boundary.
+   The extension also supports `window_management.list_workspaces` and
+   the opt-in overview search tool. The opt-in extension controls report
+   and change the bundled extension's enabled state.
    [GNOME window introspection discussion](https://discourse.gnome.org/t/unable-to-call-the-remote-getwindows-gnome-method-via-dbus/21201) ·
    [Mutter workspace manager](https://mutter.gnome.org/meta/class.WorkspaceManager.html)
 4. **Defer unattended desktop control.** Keep notifications immediate until

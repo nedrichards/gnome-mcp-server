@@ -1,6 +1,9 @@
 use anyhow::Result;
+use serde_json::json;
 
 use crate::{mcp::ToolProvider, tool_params};
+
+use super::workspace_state::{EXTENSION_INTERFACE, EXTENSION_PATH, SHELL};
 
 async fn eval_shell_script(shell_proxy: &zbus::Proxy<'_>, script: &str) -> Result<String> {
     let response = shell_proxy.call_method("Eval", &(script,)).await
@@ -38,7 +41,7 @@ tool_params! {
 
 impl ToolProvider for WindowManagement {
     const NAME: &'static str = "window_management";
-    const DESCRIPTION: &'static str = "Manage windows and workspaces via GNOME Shell (requires unsafe mode). Actions: list, list_workspaces, focus, close, minimize, maximize, switch_workspace, move_to_workspace, get_geometry, set_geometry, set_position, set_size, snap. Note: Workspaces are 0-indexed (workspace 0 is the first workspace, workspace 1 is the second, etc.). You cannot move windows to or switch to workspaces that don't exist yet - GNOME may create workspaces dynamically or use a fixed number depending on user configuration.";
+    const DESCRIPTION: &'static str = "Manage windows and workspaces via GNOME Shell. Listing workspaces works through the optional GNOME MCP Workspaces extension. Other actions require GNOME Shell unsafe mode. Workspace indexes start at zero.";
     type Params = WindowManagementParams;
 
     async fn execute_with_params(&self, params: Self::Params) -> Result<serde_json::Value> {
@@ -125,12 +128,54 @@ async fn execute_window_action(params: WindowManagementParams) -> Result<String>
 }
 
 async fn list_workspaces(shell_proxy: &zbus::Proxy<'_>) -> Result<String> {
-    let result = eval_shell_script(shell_proxy, WORKSPACE_LIST_SCRIPT).await?;
-    let workspaces: serde_json::Value = serde_json::from_str(&result)?;
+    let workspaces = match shell_proxy
+        .connection()
+        .call_method(
+            Some(SHELL),
+            EXTENSION_PATH,
+            Some(EXTENSION_INTERFACE),
+            "ListWorkspaces",
+            &(),
+        )
+        .await
+    {
+        Ok(reply) => {
+            let workspaces: Vec<(u32, bool, u32)> = reply.body().deserialize()?;
+            json!(workspaces
+                .into_iter()
+                .map(|(index, active, window_count)| {
+                    json!({"index": index, "active": active, "window_count": window_count})
+                })
+                .collect::<Vec<_>>())
+        }
+        Err(error) if workspace_extension_unavailable(&error) => {
+            let result = eval_shell_script(shell_proxy, WORKSPACE_LIST_SCRIPT).await?;
+            serde_json::from_str(&result)?
+        }
+        Err(error) => return Err(error.into()),
+    };
     Ok(format!(
         "Workspaces:\n{}",
         serde_json::to_string_pretty(&workspaces)?
     ))
+}
+
+fn workspace_extension_unavailable(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::FDO(error) => matches!(
+            **error,
+            zbus::fdo::Error::UnknownObject(_)
+                | zbus::fdo::Error::UnknownMethod(_)
+                | zbus::fdo::Error::UnknownInterface(_)
+        ),
+        zbus::Error::MethodError(name, _, _) => matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.UnknownObject"
+                | "org.freedesktop.DBus.Error.UnknownMethod"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+        ),
+        _ => false,
+    }
 }
 
 const WORKSPACE_LIST_SCRIPT: &str = r#"

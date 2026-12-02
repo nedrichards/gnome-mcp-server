@@ -47,8 +47,8 @@ For additional MCP clients, see [this section](https://modelcontextprotocol.io/c
 
 ## Configuration
 
-Calendar and task search require explicit enablement. The other tools and resources
-are enabled when no configuration file is present.
+Tools marked opt-in below require explicit enablement. When a configuration
+file supplies a `tools` object, that object selects the available tools.
 
 ### Config File Location
 - `./gnome-mcp-config.json` (current directory)
@@ -86,6 +86,11 @@ are enabled when no configuration file is present.
 #### `send_notification`
 - **summary** (string, required): Notification title
 - **body** (string, required): Notification content
+
+#### `ping`
+
+Takes an empty argument object and returns the running server's version. Enable
+with `"ping": {}` when selecting tools in a configuration file.
 
 #### `launch_application`
 - **app_name** (string, required): Application name or executable
@@ -220,12 +225,24 @@ Config:
 
 #### `get_workspace_state`
 
-This optional GNOME Shell 51 prototype reports the zero-based active
+This optional GNOME Shell 51 extension reports the zero-based active
 workspace index and total workspace count. Package the extension from
 `shell-extension/gnome-mcp-workspaces@nedrichards.github.io` with
 `gnome-extensions pack`, then install and enable it through GNOME Extensions.
 Add `"get_workspace_state": {}` to the server's tools configuration.
-The extension exports only this workspace state on the session bus.
+
+#### `gnome_search`
+
+Enable with `"gnome_search": {}` and enable the GNOME MCP Workspaces
+extension. Pass a `query` to open the GNOME overview with the search text
+filled in and leave the results onscreen for the user.
+
+#### `get_enabled` and `set_enabled`
+
+Enable with `"extension_controls": {}`. These tools report whether the
+bundled GNOME MCP Workspaces extension is installed, enabled and active.
+Pass `enabled` as a boolean to `set_enabled` to change its state. Install
+the extension through GNOME Extensions before enabling it through the tool.
 
 #### `window_management`
 - **action** (string, required): list, list_workspaces, focus, close, minimize, maximize, switch_workspace, move_to_workspace, get_geometry, set_geometry, set_position, set_size, snap
@@ -237,7 +254,8 @@ The extension exports only this workspace state on the session bus.
 - **height** (integer, optional): Height in pixels
 - **position** (string, optional): "left" or "right" for snap action
 
-**Requirements**: GNOME Shell unsafe mode: `Alt+F2` → `lg` → `global.context.unsafe_mode = true`
+With GNOME MCP Workspaces enabled, `list_workspaces` can run through the
+extension. The remaining actions use GNOME Shell's existing unsafe-mode API.
 
 #### `keyring`
 - **action** (string, required): store, retrieve, delete

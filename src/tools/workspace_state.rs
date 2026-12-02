@@ -9,9 +9,9 @@ use zbus::Connection;
 
 use crate::mcp::{output_schema, read_only_annotations, ToolParams, ToolProvider};
 
-const SHELL: &str = "org.gnome.Shell";
-const EXTENSION_INTERFACE: &str = "org.gnome.Shell.Extensions.GnomeMcpWorkspaces1";
-const EXTENSION_PATH: &str = "/org/gnome/Shell/Extensions/GnomeMcpWorkspaces1";
+pub(super) const SHELL: &str = "org.gnome.Shell";
+pub(super) const EXTENSION_INTERFACE: &str = "org.gnome.Shell.Extensions.GnomeMcpWorkspaces1";
+pub(super) const EXTENSION_PATH: &str = "/org/gnome/Shell/Extensions/GnomeMcpWorkspaces1";
 
 #[derive(Default)]
 pub struct WorkspaceState;
