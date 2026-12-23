@@ -501,15 +501,33 @@ END:VCARD"#;
 
         // Should capture all emails
         assert_eq!(contact.emails.len(), 3);
-        assert!(contact.emails.contains(&"work@example.com".to_string()));
-        assert!(contact.emails.contains(&"home@example.com".to_string()));
-        assert!(contact.emails.contains(&"other@example.com".to_string()));
+        assert!(contact
+            .emails
+            .iter()
+            .any(|value| value == "work@example.com"));
+        assert!(contact
+            .emails
+            .iter()
+            .any(|value| value == "home@example.com"));
+        assert!(contact
+            .emails
+            .iter()
+            .any(|value| value == "other@example.com"));
 
         // Should capture all phone numbers
         assert_eq!(contact.phones.len(), 3);
-        assert!(contact.phones.contains(&"+1-555-123-4567".to_string()));
-        assert!(contact.phones.contains(&"+1-555-987-6543".to_string()));
-        assert!(contact.phones.contains(&"+1-555-555-5555".to_string()));
+        assert!(contact
+            .phones
+            .iter()
+            .any(|value| value == "+1-555-123-4567"));
+        assert!(contact
+            .phones
+            .iter()
+            .any(|value| value == "+1-555-987-6543"));
+        assert!(contact
+            .phones
+            .iter()
+            .any(|value| value == "+1-555-555-5555"));
     }
 
     #[test]
@@ -529,13 +547,18 @@ END:VCARD"#;
 
         // Should capture all URLs
         assert_eq!(contact.urls.len(), 3);
-        assert!(contact.urls.contains(&"https://example.com".to_string()));
         assert!(contact
             .urls
-            .contains(&"https://company.com/profile".to_string()));
+            .iter()
+            .any(|value| value == "https://example.com"));
         assert!(contact
             .urls
-            .contains(&"https://personal-blog.com".to_string()));
+            .iter()
+            .any(|value| value == "https://company.com/profile"));
+        assert!(contact
+            .urls
+            .iter()
+            .any(|value| value == "https://personal-blog.com"));
 
         // Should capture all categories (might be flattened or separate)
         assert!(!contact.categories.is_empty());
@@ -591,14 +614,26 @@ END:VCARD"#;
 
         // Should only capture non-empty values
         assert_eq!(contact.emails.len(), 2);
-        assert!(contact.emails.contains(&"valid@example.com".to_string()));
-        assert!(contact.emails.contains(&"another@example.com".to_string()));
+        assert!(contact
+            .emails
+            .iter()
+            .any(|value| value == "valid@example.com"));
+        assert!(contact
+            .emails
+            .iter()
+            .any(|value| value == "another@example.com"));
 
         assert_eq!(contact.phones.len(), 1);
-        assert!(contact.phones.contains(&"+1-555-123-4567".to_string()));
+        assert!(contact
+            .phones
+            .iter()
+            .any(|value| value == "+1-555-123-4567"));
 
         assert_eq!(contact.urls.len(), 1);
-        assert!(contact.urls.contains(&"https://valid.com".to_string()));
+        assert!(contact
+            .urls
+            .iter()
+            .any(|value| value == "https://valid.com"));
     }
 
     #[test]
@@ -731,14 +766,22 @@ END:VCARD"#;
         // Email with international domain
         assert!(contact
             .emails
-            .contains(&"françois@müller-company.com".to_string()));
+            .iter()
+            .any(|value| value == "françois@müller-company.com"));
         assert!(contact
             .emails
-            .contains(&"jose.maria@håkansson.no".to_string()));
+            .iter()
+            .any(|value| value == "jose.maria@håkansson.no"));
 
         // International phone numbers
-        assert!(contact.phones.contains(&"+33-1-42-86-83-02".to_string()));
-        assert!(contact.phones.contains(&"+47-22-12-34-56".to_string()));
+        assert!(contact
+            .phones
+            .iter()
+            .any(|value| value == "+33-1-42-86-83-02"));
+        assert!(contact
+            .phones
+            .iter()
+            .any(|value| value == "+47-22-12-34-56"));
 
         // Addresses with international characters
         assert_eq!(contact.addresses.len(), 2);
@@ -746,7 +789,8 @@ END:VCARD"#;
         // URL with international domain
         assert!(contact
             .urls
-            .contains(&"https://müller-håkansson.com".to_string()));
+            .iter()
+            .any(|value| value == "https://müller-håkansson.com"));
 
         // Categories with mixed languages
         assert!(!contact.categories.is_empty());
@@ -782,7 +826,10 @@ END:VCARD"#;
 
         // Note that email with emoji domain might not be valid in practice,
         // but our parser should handle it gracefully
-        assert!(contact.emails.contains(&"alex@startup🚀.com".to_string()));
+        assert!(contact
+            .emails
+            .iter()
+            .any(|value| value == "alex@startup🚀.com"));
 
         // Note with emojis
         assert!(contact.note.as_ref().unwrap().contains("💻"));
@@ -794,6 +841,7 @@ END:VCARD"#;
         // URL with emoji
         assert!(contact
             .urls
-            .contains(&"https://github.com/alex-dev-🚀".to_string()));
+            .iter()
+            .any(|value| value == "https://github.com/alex-dev-🚀"));
     }
 }

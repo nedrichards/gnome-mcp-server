@@ -600,9 +600,9 @@ END:VCALENDAR"#;
 
         // Test categories field that now works
         assert_eq!(task.categories.len(), 3);
-        assert!(task.categories.contains(&"Urgent".to_string()));
-        assert!(task.categories.contains(&"Bug".to_string()));
-        assert!(task.categories.contains(&"Development".to_string()));
+        assert!(task.categories.iter().any(|value| value == "Urgent"));
+        assert!(task.categories.iter().any(|value| value == "Bug"));
+        assert!(task.categories.iter().any(|value| value == "Development"));
 
         // Test location field that now works
         assert_eq!(task.location, Some("Development Office".to_string()));
@@ -638,8 +638,8 @@ END:VCALENDAR"#;
         assert!(task.start_date.is_some());
         assert!(task.due_date.is_some());
         assert_eq!(task.categories.len(), 2);
-        assert!(task.categories.contains(&"Work".to_string()));
-        assert!(task.categories.contains(&"Important".to_string()));
+        assert!(task.categories.iter().any(|value| value == "Work"));
+        assert!(task.categories.iter().any(|value| value == "Important"));
         assert_eq!(task.status, "IN-PROCESS");
 
         // Test all the additional fields that should work

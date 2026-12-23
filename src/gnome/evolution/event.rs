@@ -680,8 +680,11 @@ END:VCALENDAR"#;
 
         // Test categories field that now works
         assert_eq!(event.categories.len(), 2);
-        assert!(event.categories.contains(&"Business".to_string()));
-        assert!(event.categories.contains(&"International".to_string()));
+        assert!(event.categories.iter().any(|value| value == "Business"));
+        assert!(event
+            .categories
+            .iter()
+            .any(|value| value == "International"));
     }
 
     #[test]
@@ -772,8 +775,8 @@ END:VCALENDAR"#;
         assert_eq!(event.summary, Some("Extended Event".to_string()));
         assert_eq!(event.location, Some("Conference Room A".to_string()));
         assert_eq!(event.categories.len(), 2);
-        assert!(event.categories.contains(&"Business".to_string()));
-        assert!(event.categories.contains(&"Meeting".to_string()));
+        assert!(event.categories.iter().any(|value| value == "Business"));
+        assert!(event.categories.iter().any(|value| value == "Meeting"));
 
         // Test all the additional fields that should work
         assert_eq!(event.priority, Some(3));
@@ -784,10 +787,12 @@ END:VCALENDAR"#;
         assert_eq!(event.attendees.len(), 2);
         assert!(event
             .attendees
-            .contains(&"MAILTO:attendee1@example.com".to_string()));
+            .iter()
+            .any(|value| value == "MAILTO:attendee1@example.com"));
         assert!(event
             .attendees
-            .contains(&"MAILTO:attendee2@example.com".to_string()));
+            .iter()
+            .any(|value| value == "MAILTO:attendee2@example.com"));
         assert_eq!(event.status, Some("CONFIRMED".to_string()));
         assert_eq!(event.transparency, Some("OPAQUE".to_string()));
         assert_eq!(event.class, Some("PUBLIC".to_string()));
