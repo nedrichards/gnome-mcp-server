@@ -23,7 +23,7 @@ tempfile = "3"
 tokio = { version = "1.0", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-zbus = "6.3"
+zbus = "6.10"
 
 [dev-dependencies]
-zbus = { version = "6.3", features = ["p2p"] }
+zbus = { version = "6.10", features = ["p2p"] }
